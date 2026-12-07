@@ -1697,7 +1697,8 @@ ipcMain.handle('show-debug', (event) => {
   ]
 })
 
-ipcMain.handle('task-hours-day-result', () => taskHours.dayResult())
+// A null date means today.
+ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ date }))
 
 ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
 

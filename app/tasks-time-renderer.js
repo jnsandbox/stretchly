@@ -3,11 +3,17 @@ import { drawDayTotal, drawEnd, drawStart, drawTaskTotals, drawUsage, taskHoursA
 
 // A left-out stretch being added, shown until both its times are typed.
 let addingLeftOut = false
+// The earlier day stepped to, or null for today.
+let shownDate = null
 
 const actions = taskHoursActions({
   errorElement: document.getElementById('error'),
+  shownDate: () => shownDate,
   draw: (result) => {
     document.getElementById('day').textContent = `Tasks and time, ${result.date}`
+    document.getElementById('day-incomplete').classList.toggle('hidden', !result.dayTotal.incomplete)
+    drawDaySteps(result)
+    document.getElementById('usage-heading').textContent = result.isToday ? 'Today\'s usage' : 'Usage'
     drawStart(document.getElementById('start'), result, actions)
     drawEnd(document.getElementById('end'), result, actions)
     drawLeftOut(result)
@@ -17,6 +23,19 @@ const actions = taskHoursActions({
     drawUsage(document.getElementById('usage'), result, actions)
   }
 })
+
+function drawDaySteps ({ isToday, previousDate, nextDate }) {
+  const step = (date) => {
+    shownDate = date
+    addingLeftOut = false
+    actions.redraw()
+  }
+  const previousButton = document.getElementById('previous-day')
+  previousButton.onclick = () => step(previousDate)
+  const nextButton = document.getElementById('next-day')
+  nextButton.disabled = isToday
+  nextButton.onclick = () => step(nextDate)
+}
 
 function cell (text, ...classNames) {
   const element = document.createElement('span')
