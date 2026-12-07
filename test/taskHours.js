@@ -325,7 +325,8 @@ describe('the task-hours day total and booked hours', () => {
       event('07:30:00', 'idle_start'),
       focus('07:45:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
       event('08:15:00', 'idle_end'),
-      // Overlapping idle and lock make one spell of 40 minutes.
+      // Overlapping idle and lock make one spell of 40 minutes and 20 seconds, as the
+      // idle event is logged 20 seconds after the last input.
       event('10:00:00', 'idle_start'),
       event('10:05:00', 'lock'),
       event('10:25:00', 'unlock'),
@@ -351,16 +352,19 @@ describe('the task-hours day total and booked hours', () => {
     const proposed = module.dayResult()
     expect(proposed.leftOut).toEqual({
       edited: false,
-      stretches: [{ from: '10:00', until: '10:40', seconds: 2400 }, { from: '12:00', until: '12:35', seconds: 2100 }]
+      stretches: [
+        { from: '09:59', until: '10:40', seconds: 2420, duration: '40m' },
+        { from: '12:00', until: '12:35', seconds: 2100, duration: '35m' }
+      ]
     })
-    // 9h less 1h15.
-    expect(proposed.dayTotal).toMatchObject({ leftOutSeconds: 4500, workSeconds: 27900, bookedHours: 7.75 })
+    // 9h less 1h15m20s.
+    expect(proposed.dayTotal).toMatchObject({ leftOutSeconds: 4520, workSeconds: 27880, bookedHours: 7.75 })
 
     module.setLeftOut({ date, stretches: [{ from: '12:00', until: '13:00' }, { from: '12:30', until: '13:15' }] })
     const edited = taskHours().dayResult()
     expect(edited.leftOut).toEqual({
       edited: true,
-      stretches: [{ from: '12:00', until: '13:00', seconds: 3600 }, { from: '12:30', until: '13:15', seconds: 2700 }]
+      stretches: [{ from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m' }, { from: '12:30', until: '13:15', seconds: 2700, duration: '45m' }]
     })
     // Overlapping stretches leave out their overlap once: 9h less 12:00 to 13:15.
     expect(edited.dayTotal).toMatchObject({ leftOutSeconds: 4500, workSeconds: 27900, bookedHours: 7.75 })
@@ -400,5 +404,39 @@ describe('the task-hours day total and booked hours', () => {
     module.setLeftOut({ date, stretches: [{ from: '10:00', until: '10:30' }, { from: '11:00', until: '12:00' }] })
     // Half an hour of the game is left out already, so only the rest counts as Not work.
     expect(module.dayResult().dayTotal).toMatchObject({ leftOutSeconds: 5400, notWorkSeconds: 1800, workSeconds: 7200, bookedHours: 2 })
+  })
+
+  it('proposes an idle spell that reaches 30 minutes only with the 20 seconds before its idle event', async () => {
+    vi.setSystemTime(new Date('2026-10-20T18:30:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('10:30:00', 'idle_start'),
+      event('10:59:50', 'idle_end')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '17:00' })
+
+    expect(module.dayResult().leftOut.stretches).toEqual([{ from: '10:29', until: '10:59', seconds: 1810, duration: '30m' }])
+  })
+
+  it('marks a day whose working time no assigned task had focus in as booked to no task', async () => {
+    await writeFocusLog([
+      // The assigned task had focus only before Start.
+      focus('07:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '12:00' })
+    const unbooked = module.dayResult()
+    expect(unbooked.dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: true })
+    expect(bookedHoursPerTask(unbooked)).toEqual({ Tooling: 0 })
+
+    module.assign({ date, entry: 'Terminal', task: unbooked.tasks[0].id })
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
   })
 })

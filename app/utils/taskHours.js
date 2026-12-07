@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  awayEndEvents, awayStartEvents, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
+  awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
   listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix, vsCodeAppIds
 } from './focusLogSummary.js'
-import { lineTime, padded } from './logLines.js'
+import { padded } from './logLines.js'
 
 // The choice that takes an entry's time off the working day.
 export const notWork = 'not-work'
@@ -32,11 +32,6 @@ function timeOnDate (date, clock) {
 function checkedClock (clock, what) {
   if (clock !== null && !clockPattern.test(clock)) throw new Error(`${what} must be a time of day like 09:30, not ${JSON.stringify(clock)}.`)
   return clock
-}
-
-function clockOf (epochMilliseconds) {
-  const time = new Date(epochMilliseconds)
-  return `${padded(time.getHours())}:${padded(time.getMinutes())}`
 }
 
 function dateKey (epochMilliseconds) {
@@ -108,7 +103,6 @@ function taskOfStretch (stretch, entry, chatTitle) {
   return child && child.task !== null ? child.task : entry.task
 }
 
-// The seconds of a stretch that fall inside the intervals.
 function secondsWithin (stretch, intervals) {
   const stretchEnd = stretch.startTime + stretch.seconds * 1000
   return intervals.reduce((total, { from, until }) =>
@@ -246,7 +240,10 @@ export default class TaskHours {
       : complete ? proposedLeftOut(awaySpells(lines, Date.now()), startTime, endTime) : []
     const leftOut = {
       edited: Boolean(storedDay.leftOut),
-      stretches: leftOutIntervals.map(({ from, until }) => ({ from: clockOf(from), until: clockOf(until), seconds: (until - from) / 1000 }))
+      stretches: leftOutIntervals.map(({ from, until }) => {
+        const seconds = (until - from) / 1000
+        return { from: clockText(from), until: clockText(until), seconds, duration: durationText(seconds) }
+      })
     }
     const working = complete ? workingIntervals(startTime, endTime, leftOutIntervals) : []
 
@@ -261,9 +258,12 @@ export default class TaskHours {
       addSeconds(workingSecondsPerTask, task, secondsWithin(stretch, working))
     })
 
-    const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal
     const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id))
-    const quartersPerTask = bookedQuarters(dayTotal.bookedQuarters, listedTasks.map(task => workingSecondsPerTask.get(task.id) || 0))
+    const shares = listedTasks.map(task => workingSecondsPerTask.get(task.id) || 0)
+    const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal()
+    // With no task to split it over, the day total would vanish from the tasks unnoticed.
+    dayTotal.bookedToNoTask = dayTotal.bookedQuarters > 0 && shares.every(share => share === 0)
+    const quartersPerTask = bookedQuarters(dayTotal.bookedQuarters, shares)
     const tasks = listedTasks.map((task, index) => {
       const seconds = secondsPerTask.get(task.id) || 0
       return { ...task, seconds, duration: durationText(seconds), bookedHours: quartersPerTask[index] / 4 }
@@ -290,7 +290,16 @@ function addSeconds (secondsPerTask, task, seconds) {
   secondsPerTask.set(task, (secondsPerTask.get(task) || 0) + seconds)
 }
 
-const incompleteDayTotal = { incomplete: true, spanSeconds: 0, leftOutSeconds: 0, notWorkSeconds: 0, workSeconds: 0, bookedQuarters: 0, bookedHours: 0 }
+function incompleteDayTotal () {
+  return { incomplete: true, ...withDurations({ spanSeconds: 0, leftOutSeconds: 0, notWorkSeconds: 0, workSeconds: 0 }), bookedQuarters: 0, bookedHours: 0 }
+}
+
+// Adds `spanDuration` beside `spanSeconds` and so on, as the windows show them.
+function withDurations (secondsByName) {
+  const named = { ...secondsByName }
+  for (const [name, seconds] of Object.entries(secondsByName)) named[name.replace(/Seconds$/, 'Duration')] = durationText(seconds)
+  return named
+}
 
 // The working time is Start to End less the left-out stretches and less the Not work time
 // in what remains, rounded to whole quarter hours.
@@ -301,10 +310,7 @@ function dayTotalOf (working, startTime, endTime, notWorkSeconds) {
   const quarters = Math.round(workSeconds / quarterHourSeconds)
   return {
     incomplete: false,
-    spanSeconds,
-    leftOutSeconds: spanSeconds - workingSeconds,
-    notWorkSeconds,
-    workSeconds,
+    ...withDurations({ spanSeconds, leftOutSeconds: spanSeconds - workingSeconds, notWorkSeconds, workSeconds }),
     bookedQuarters: quarters,
     bookedHours: quarters / 4
   }
@@ -326,36 +332,6 @@ function workingIntervals (startTime, endTime, leftOutIntervals) {
   }
   if (cursor < endTime) working.push({ from: cursor, until: endTime })
   return working.filter(({ from, until }) => until > from)
-}
-
-// The spells the user was idle, locked or suspended, merged where they overlap or touch.
-// A spell still open runs until `until`.
-function awaySpells (lines, until) {
-  const spells = []
-  const openAway = new Set()
-  let spellStart = null
-  const addSpell = (spell) => {
-    const previous = spells[spells.length - 1]
-    if (previous && spell.from <= previous.until) {
-      previous.until = Math.max(previous.until, spell.until)
-    } else {
-      spells.push(spell)
-    }
-  }
-  for (const line of lines) {
-    if (awayStartEvents[line.event]) {
-      openAway.add(awayStartEvents[line.event])
-      if (spellStart === null) spellStart = lineTime(line)
-    } else if (awayEndEvents[line.event]) {
-      openAway.delete(awayEndEvents[line.event])
-      if (openAway.size === 0 && spellStart !== null) {
-        addSpell({ from: spellStart, until: lineTime(line) })
-        spellStart = null
-      }
-    }
-  }
-  if (spellStart !== null) addSpell({ from: spellStart, until })
-  return spells
 }
 
 // Away spells cut to Start and End that still run 30 minutes or more.

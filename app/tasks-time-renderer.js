@@ -48,11 +48,6 @@ async function change (action) {
   await redraw()
 }
 
-function durationText (seconds) {
-  const minutes = Math.floor(seconds / 60)
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-}
-
 function bookedText (hours) {
   return `${hours.toFixed(2)} h`
 }
@@ -103,7 +98,7 @@ function drawLeftOut ({ date, leftOut }) {
     const removeButton = document.createElement('button')
     removeButton.textContent = 'Remove'
     removeButton.onclick = () => save(current.filter((other, otherIndex) => otherIndex !== index))
-    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(durationText(stretch.seconds), 'duration'), removeButton)
+    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(stretch.duration, 'duration'), removeButton)
   })
   if (addingLeftOut) {
     const fromField = timeField(null, () => saveWhenTyped())
@@ -144,12 +139,15 @@ function drawDayTotal ({ dayTotal }) {
     return
   }
   total.append(
-    cell('Start to End', 'name'), cell(durationText(dayTotal.spanSeconds), 'duration'),
-    cell('Left out', 'name'), cell(`− ${durationText(dayTotal.leftOutSeconds)}`, 'duration'),
-    cell('Not work', 'name'), cell(`− ${durationText(dayTotal.notWorkSeconds)}`, 'duration'),
-    cell('Working time', 'name', 'sum'), cell(durationText(dayTotal.workSeconds), 'duration', 'sum'),
+    cell('Start to End', 'name'), cell(dayTotal.spanDuration, 'duration'),
+    cell('Left out', 'name'), cell(`− ${dayTotal.leftOutDuration}`, 'duration'),
+    cell('Not work', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
+    cell('Working time', 'name', 'sum'), cell(dayTotal.workDuration, 'duration', 'sum'),
     cell('Booked, to the nearest quarter hour', 'name', 'sum'), cell(bookedText(dayTotal.bookedHours), 'duration', 'sum')
   )
+  if (dayTotal.bookedToNoTask) {
+    total.append(cell('Not booked to any task: no task picked for an entry had focus between Start and End.', 'empty', 'incomplete'))
+  }
 }
 
 function drawTaskTotals ({ tasks, notWorkDuration, notWorkSeconds }) {

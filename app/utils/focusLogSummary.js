@@ -47,8 +47,52 @@ const extensionQuestion = 'Is the focus-log extension running?'
 // The extension's default log, in the user's home folder.
 export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
 
-export const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
-export const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
+const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
+const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
+// The extension logs going idle this long after the last input.
+const idleDelayMilliseconds = 20 * 1000
+
+// Opens or closes the kind of away state an idle, lock or suspend line names, in the set
+// of kinds open. Returns whether the line was one of those.
+function applyAwayEvent (openAway, line) {
+  if (awayStartEvents[line.event]) {
+    openAway.add(awayStartEvents[line.event])
+  } else if (awayEndEvents[line.event]) {
+    openAway.delete(awayEndEvents[line.event])
+  } else {
+    return false
+  }
+  return true
+}
+
+// The spells the user was idle, locked or suspended, merged where they overlap or touch.
+// An idle spell starts at the last input, before its idle line; a spell still open runs
+// until `until`.
+export function awaySpells (lines, until) {
+  const spells = []
+  const openAway = new Set()
+  let spellStart = null
+  const addSpell = (spell) => {
+    const previous = spells[spells.length - 1]
+    if (previous && spell.from <= previous.until) {
+      previous.until = Math.max(previous.until, spell.until)
+    } else {
+      spells.push(spell)
+    }
+  }
+  for (const line of lines) {
+    const wasAway = openAway.size > 0
+    if (!applyAwayEvent(openAway, line)) continue
+    const time = lineTime(line)
+    if (!wasAway && openAway.size > 0) {
+      spellStart = line.event === 'idle_start' ? time - idleDelayMilliseconds : time
+    } else if (wasAway && openAway.size === 0) {
+      addSpell({ from: spellStart, until: time })
+    }
+  }
+  if (openAway.size > 0) addSpell({ from: spellStart, until })
+  return spells
+}
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
 // `since`: that line says which window had focus overnight.
@@ -126,10 +170,8 @@ export function focusStretches (lines, { from, until }) {
       }
     } else if (line.event === 'title') {
       if (focused !== null && line.window_id === focused.windowId) focused.title = line.title
-    } else if (awayStartEvents[line.event]) {
-      openAway.add(awayStartEvents[line.event])
-    } else if (awayEndEvents[line.event]) {
-      openAway.delete(awayEndEvents[line.event])
+    } else {
+      applyAwayEvent(openAway, line)
     }
   }
   addStretch(until)
@@ -319,7 +361,7 @@ export function durationText (seconds) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-function clockText (epochMilliseconds) {
+export function clockText (epochMilliseconds) {
   const time = new Date(epochMilliseconds)
   return `${padded(time.getHours())}:${padded(time.getMinutes())}`
 }
