@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
-  listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix, vsCodeAppIds
+  awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock,
+  focusStretches, listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix, vsCodeAppIds
 } from './focusLogSummary.js'
 import { padded } from './logLines.js'
 
@@ -14,7 +14,6 @@ const chatIdentityLength = 25
 const quarterHourSeconds = 15 * 60
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
-const clockPattern = /^([01]\d|2[0-3]):[0-5]\d$/
 
 function startOfToday () {
   const midnight = new Date(Date.now())
@@ -27,11 +26,6 @@ function timeOnDate (date, clock) {
   const [year, month, day] = date.split('-').map(Number)
   const [hours, minutes] = clock.split(':').map(Number)
   return new Date(year, month - 1, day, hours, minutes).getTime()
-}
-
-function checkedClock (clock, what) {
-  if (clock !== null && !clockPattern.test(clock)) throw new Error(`${what} must be a time of day like 09:30, not ${JSON.stringify(clock)}.`)
-  return clock
 }
 
 function dateKey (epochMilliseconds) {
@@ -167,26 +161,26 @@ export default class TaskHours {
     this.write(stored)
   }
 
-  // Start and End are times of day, `HH:MM`; null clears them.
+  // Stores the time of day the work started, typed as hours and minutes; empty text or
+  // null clears it.
   setStart ({ date, start }) {
-    this.setDayValue(date, 'start', checkedClock(start, 'Start'))
+    this.setDayValue(date, 'start', typedTimeOfDay(start))
   }
 
   setEnd ({ date, end }) {
-    this.setDayValue(date, 'end', checkedClock(end, 'End'))
+    this.setDayValue(date, 'end', typedTimeOfDay(end))
   }
 
-  // Replaces the proposed left-out stretches for the day with `[{ from, until }]` in
-  // `HH:MM`; null drops the edited list, so the proposal shows again.
+  // Replaces the proposed left-out stretches for the day with `[{ from, until }]`, typed
+  // like Start; null drops the edited list, so the proposal shows again.
   setLeftOut ({ date, stretches }) {
-    if (stretches !== null) {
-      for (const { from, until } of stretches) {
-        checkedClock(from, 'A left-out stretch\'s start')
-        checkedClock(until, 'A left-out stretch\'s end')
-        if (until <= from) throw new Error(`A left-out stretch must end after it starts, not ${from} to ${until}.`)
-      }
+    const parsed = stretches === null
+      ? null
+      : stretches.map(({ from, until }) => ({ from: parsedTimeOfDay(from), until: parsedTimeOfDay(until) }))
+    for (const { from, until } of parsed || []) {
+      if (until <= from) throw new Error(`A left-out stretch must end after it starts, not ${from} to ${until}.`)
     }
-    this.setDayValue(date, 'leftOut', stretches === null ? null : stretches.map(({ from, until }) => ({ from, until })))
+    this.setDayValue(date, 'leftOut', parsed)
   }
 
   setDayValue (date, key, value) {
@@ -269,8 +263,21 @@ export default class TaskHours {
       return { ...task, seconds, duration: durationText(seconds), bookedHours: quartersPerTask[index] / 4 }
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
-    return { date, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds), start, end, leftOut, dayTotal }
+    const firstInput = firstInputClock(lines, midnight)
+    return { date, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
+}
+
+function typedTimeOfDay (typed) {
+  return typed === null || typed.trim() === '' ? null : parsedTimeOfDay(typed)
+}
+
+function parsedTimeOfDay (typed) {
+  const match = /^(\d{1,2})[:.](\d{2})$/.exec(typed.trim())
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) {
+    throw new Error(`"${typed}" is not a time of day; type it as hours and minutes, like 08:30.`)
+  }
+  return `${padded(Number(match[1]))}:${match[2]}`
 }
 
 function setOrClear (choices, name, task) {

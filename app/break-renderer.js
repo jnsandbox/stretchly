@@ -1,6 +1,7 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
+import { drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
 // Window titles are shown as text, never as markup.
@@ -15,6 +16,25 @@ function showUsage (usageElement, usage) {
     appendUsageRow(usageElement, entry, false)
     for (const part of entry.parts || []) appendUsageRow(usageElement, part, true)
   }
+}
+
+// Start, the per-task focus times and a task picker beside every usage entry. When the
+// task-hours file cannot be read, the break still shows the plain usage list.
+async function showTaskHours (usageElement, usage) {
+  const actions = taskHoursActions({
+    errorElement: document.querySelector('.break-task-hours-error'),
+    draw: (result) => {
+      document.querySelector('.break-task-hours').classList.remove('hidden')
+      drawStart(document.querySelector('.break-start'), result, actions)
+      drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { canMarkDone: false })
+      // A stale log keeps its warning in place of the list.
+      if (usage && !usage.warning) {
+        usageElement.classList.add('with-pickers')
+        drawUsage(usageElement, result, actions)
+      }
+    }
+  })
+  if (!await actions.redraw() || (usage && usage.warning)) showUsage(usageElement, usage)
 }
 
 function appendUsageRow (usageElement, { name, duration }, isPart) {
@@ -60,7 +80,7 @@ window.onload = async (event) => {
   document.querySelector('.break-idea').innerHTML = window.breaks.sanitizeIdea(idea[0])
   document.querySelector('.break-text').innerHTML = window.breaks.sanitizeIdea(idea[1])
 
-  showUsage(document.querySelector('.break-usage'), usage)
+  await showTaskHours(document.querySelector('.break-usage'), usage)
 
   document.querySelectorAll('.break-idea a, .break-text a').forEach(a => {
     a.onclick = (event) => {

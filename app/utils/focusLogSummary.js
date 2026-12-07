@@ -10,6 +10,9 @@ export const sshLabelPrefix = 'SSH: '
 export const devContainerLabelPrefix = 'Dev Container: '
 const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
+// Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
+// a break or in the Tasks and time view is not time on any task.
+const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
 const sitePartSeconds = 5 * 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
@@ -49,6 +52,9 @@ export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-tim
 
 const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
 const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
+// How far before `since` the reader looks for the away events that set the state at `since`.
+// A kind with no event that recent is taken as not away.
+const awayLookbackMilliseconds = 7 * 24 * 60 * 60 * 1000
 // The extension logs going idle this long after the last input.
 const idleDelayMilliseconds = 20 * 1000
 
@@ -95,7 +101,8 @@ export function awaySpells (lines, until) {
 }
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
-// `since`: that line says which window had focus overnight.
+// `since`, which says which window had focus overnight, and back to the last start or end of
+// each kind of away spell before `since`, which say whether the user was away at `since`.
 export function readFocusLogSince (focusLogPath, since) {
   const missing = { lines: [], lastLineTime: null }
   if (!existsSync(focusLogPath)) return missing
@@ -117,7 +124,10 @@ function readExistingFocusLogSince (focusLogPath, since) {
     const linesNewestFirst = []
     let lastLineTime = null
     let foundFocusBeforeSince = false
-    while (!foundFocusBeforeSince && position > 0) {
+    const unresolvedAwayKinds = new Set(Object.values(awayStartEvents))
+    let reachedLookback = false
+    const knowsStateAtSince = () => foundFocusBeforeSince && (unresolvedAwayKinds.size === 0 || reachedLookback)
+    while (!knowsStateAtSince() && position > 0) {
       const readBytes = Math.min(chunkBytes, position)
       position -= readBytes
       const chunk = Buffer.alloc(readBytes)
@@ -134,16 +144,30 @@ function readExistingFocusLogSince (focusLogPath, since) {
         if (line === null) continue
         if (lastLineTime === null) lastLineTime = lineTime(line)
         linesNewestFirst.push(line)
-        if (lineTime(line) < since && line.event === 'focus') {
-          foundFocusBeforeSince = true
-          break
+        if (lineTime(line) < since) {
+          if (line.event === 'focus') foundFocusBeforeSince = true
+          unresolvedAwayKinds.delete(awayStartEvents[line.event] || awayEndEvents[line.event])
+          reachedLookback = lineTime(line) < since - awayLookbackMilliseconds
         }
+        if (knowsStateAtSince()) break
       }
     }
     return { lines: linesNewestFirst.reverse(), lastLineTime }
   } finally {
     closeSync(file)
   }
+}
+
+// The first line at or after `from` while the user is not idle, locked or suspended, as a
+// time of day, or null when there is none. Lines behind a lock screen are windows
+// retitling themselves, not input.
+export function firstInputClock (lines, from) {
+  const openAway = new Set()
+  for (const line of lines) {
+    applyAwayEvent(openAway, line)
+    if (openAway.size === 0 && lineTime(line) >= from) return clockText(lineTime(line))
+  }
+  return null
 }
 
 // Returns the stretches of focus in time order, each with its window, app, title, start
@@ -303,6 +327,7 @@ function rankedUsage (windows) {
   const secondsPerBravePage = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
   for (const focusedWindow of windows) {
+    if (stretchlyAppIds.has(focusedWindow.appId)) continue
     const name = entryName(focusedWindow, desktopNames)
     const sitePartSecondsByName = secondsPerSitePart.get(name)
     if (focusedWindow.appId === braveAppId && sitePartSecondsByName) {

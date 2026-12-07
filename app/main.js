@@ -1012,7 +1012,9 @@ function startBreak ({ startedEarly = false } = {}) {
       ...getBlurredBackgroundWindowOptions(),
       backgroundColor: calculateBackgroundColor(settings.get('mainColor')),
       skipTaskbar: !showBreaksAsRegularWindows,
-      focusable: showBreaksAsRegularWindows,
+      // Typing a Start or a new task needs keyboard focus; showInactive still keeps the
+      // break from taking it until the user clicks into the window.
+      focusable: showBreaksAsRegularWindows || !isBlank,
       alwaysOnTop: !showBreaksAsRegularWindows,
       hasShadow: false,
       title: 'Stretchly',
@@ -1035,6 +1037,9 @@ function startBreak ({ startedEarly = false } = {}) {
     }
 
     let breakWinLocal = new BrowserWindow(windowOptions)
+    // The default menu's shortcuts, reload and developer tools among them, would work once
+    // the window has focus, and strict mode guards neither.
+    breakWinLocal.removeMenu()
     // seems to help with multiple-displays problems
     breakWinLocal.setSize(windowOptions.width, windowOptions.height)
 

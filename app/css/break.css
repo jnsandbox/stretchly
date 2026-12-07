@@ -98,6 +98,106 @@ body.break-health-mode {
   padding-left: 30px;
 }
 
+.breaks > :nth-child(1) > .break-usage.with-pickers {
+  align-items: center;
+  grid-template-columns: auto auto 220px;
+  max-height: 40vh;
+  overflow-y: auto;
+  row-gap: 4px;
+}
+
+.breaks > :nth-child(1) > .break-usage.with-pickers > span {
+  text-align: left;
+}
+
+.breaks > :nth-child(1) > .break-usage.with-pickers > span.duration {
+  text-align: right;
+}
+
+.break-usage .child {
+  opacity: 0.75;
+}
+
+.break-usage .name.child {
+  padding-left: 30px;
+}
+
+.break-usage .foldable {
+  cursor: pointer;
+}
+
+.break-task-hours {
+  font-size: 20px;
+  letter-spacing: 0.29px;
+  line-height: 30px;
+  margin-top: 30px;
+}
+
+.break-task-hours-error {
+  color: #FFFF00;
+}
+
+.break-start {
+  align-items: center;
+  column-gap: 16px;
+  display: flex;
+  justify-content: center;
+}
+
+.break-start .hint {
+  opacity: 0.75;
+}
+
+.break-task-totals {
+  column-gap: 40px;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  justify-content: center;
+  margin-top: 10px;
+  text-align: left;
+}
+
+.break-task-totals .duration {
+  text-align: right;
+}
+
+.break-task-totals .empty {
+  grid-column: 1 / -1;
+  opacity: 0.75;
+  text-align: center;
+}
+
+.break-task-totals .done {
+  opacity: 0.75;
+}
+
+/* Typing a Start or a new task needs the text cursor and selection the rest of the break turns off. */
+.breaks input[type="text"] {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.breaks input[type="text"],
+.breaks select {
+  box-sizing: border-box;
+  color: #252525;
+  font-size: 16px;
+}
+
+.break-start input[type="text"] {
+  width: 90px;
+}
+
+.break-usage input[type="text"],
+.break-usage select {
+  width: 100%;
+}
+
+.breaks select {
+  cursor: pointer;
+}
+
 .breaks > :nth-child(2) {
   font-size: 18px;
   letter-spacing: 0.26px;
