@@ -152,6 +152,11 @@ function bookedHoursField (task, date, actions) {
   return field
 }
 
+// A `yyyy-mm-dd` day key in words, such as `Tuesday, 3 November 2026`.
+function longDate (date) {
+  return new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+}
+
 export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { editable }) {
   totals.replaceChildren()
   if (tasks.length === 0) {
@@ -163,7 +168,9 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
     const booked = editable
       ? bookedHoursField(task, date, actions)
       : cell(task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`, 'duration')
-    totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), booked)
+    const name = cell(task.description, 'name')
+    name.title = `First day: ${longDate(task.firstDate)}`
+    totals.append(name, cell(task.duration, 'duration'), booked)
     if (task.done) {
       totals.append(cell('done', 'done'))
     } else if (editable) {

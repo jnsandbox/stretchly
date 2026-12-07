@@ -938,6 +938,8 @@ describe('the days a task is listed on', () => {
     expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual([])
     expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['November hours'])
     expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual(['November hours'])
+    // The first day is what hovering a task shows, so a forgotten task can be traced back.
+    expect(module.dayResult({ date: '2026-10-19' }).tasks[0].firstDate).toBe('2026-10-18')
   })
 
   it('moves a task\'s first day back when its description is typed on an earlier day, open or done', async () => {
