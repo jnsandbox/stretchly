@@ -103,7 +103,7 @@ function exposeTaskHours () {
   contextBridge.exposeInMainWorld('taskHours', {
     dayResult: (date) => ipcRenderer.invoke('task-hours-day-result', date),
     assign: (choice) => ipcRenderer.invoke('task-hours-assign', choice),
-    createTask: (description) => ipcRenderer.invoke('task-hours-create-task', description),
+    createTask: (description, date) => ipcRenderer.invoke('task-hours-create-task', description, date),
     markTaskDone: (taskId) => ipcRenderer.invoke('task-hours-mark-task-done', taskId),
     setStart: (choice) => ipcRenderer.invoke('task-hours-set-start', choice),
     setEnd: (choice) => ipcRenderer.invoke('task-hours-set-end', choice),

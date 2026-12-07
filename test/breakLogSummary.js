@@ -183,6 +183,52 @@ describe('long break window text', () => {
   })
 })
 
+describe('long break window headline across a restart', () => {
+  function headline (workStartedAt) {
+    return longBreakWindowText({ logFilePath, focusLogPath, workStartedAt }).headline
+  }
+
+  const startedAtEightRestartedAtNineFiftySix = [
+    { time: '2026-10-20T08:00:00.000+02:00', event: 'start', previous_run_ended_cleanly: true },
+    { time: '2026-10-20T09:56:00.000+02:00', event: 'start', previous_run_ended_cleanly: false }
+  ]
+
+  it('counts from when work started today, not from the restart, when no break has ended today', async () => {
+    await writeLog([
+      { time: '2026-10-19T17:00:00.000+02:00', event: 'taken', break_type: 'long', seconds_shown: 300 },
+      ...startedAtEightRestartedAtNineFiftySix
+    ])
+    expect(headline(new Date('2026-10-20T08:15:00.000+02:00').getTime())).toBe('105 minutes since you started')
+  })
+
+  it('counts from the last break today, across a restart after it', async () => {
+    await writeLog([
+      startedAtEightRestartedAtNineFiftySix[0],
+      { time: '2026-10-20T09:00:00.000+02:00', event: 'taken', break_type: 'long', seconds_shown: 300 },
+      startedAtEightRestartedAtNineFiftySix[1]
+    ])
+    expect(headline(new Date('2026-10-20T08:00:00.000+02:00').getTime())).toBe('60 minutes since your last break')
+  })
+
+  it('counts from when work started when today\'s last break ended before it', async () => {
+    await writeLog([
+      { time: '2026-10-20T07:30:00.000+02:00', event: 'away_break', away_seconds: 36000, cause: 'suspend', break_type: 'long' },
+      ...startedAtEightRestartedAtNineFiftySix
+    ])
+    expect(headline(new Date('2026-10-20T08:00:00.000+02:00').getTime())).toBe('120 minutes since you started')
+  })
+
+  it('says the same in the warning before the break', async () => {
+    await writeLog(startedAtEightRestartedAtNineFiftySix)
+    expect(longBreakWarning({
+      leadMilliseconds: twoMinutes,
+      secondsText: 'Long break in 120 seconds',
+      logFilePath,
+      workStartedAt: new Date('2026-10-20T08:15:00.000+02:00').getTime()
+    })).toBe('Long break in 2 minutes. 105 minutes since you started.')
+  })
+})
+
 describe('long break window usage from the focus log', () => {
   const startedAtEight = [{ time: '2026-10-20T08:00:00.000+02:00', event: 'start', previous_run_ended_cleanly: true }]
 

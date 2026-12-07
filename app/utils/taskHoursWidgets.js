@@ -252,7 +252,7 @@ function newTaskField (where, actions) {
     if (event.key === 'Escape') actions.redraw()
     if (event.key !== 'Enter' || field.value.trim() === '') return
     actions.change(async () => {
-      const task = await window.taskHours.createTask(field.value)
+      const task = await window.taskHours.createTask(field.value, where.date)
       await window.taskHours.assign({ ...where, task: task.id })
     })
   }

@@ -735,12 +735,23 @@ function startMicrobreakNotification () {
   updateTray()
 }
 
+// A broken task-hours file must not keep a break from showing, so it reads as no start known.
+function workStartedToday () {
+  try {
+    return taskHours.workStartedAt()
+  } catch (error) {
+    log.warn(`Stretchly: cannot tell when work started today: ${error.message}`)
+    return null
+  }
+}
+
 function startBreakNotification () {
   const leadMilliseconds = settings.get('breakNotificationInterval')
   showNotification(longBreakWarning({
     leadMilliseconds,
     secondsText: i18next.t('main.breakIn', { seconds: leadMilliseconds / 1000 }),
-    logFilePath: breakLog.logFilePath
+    logFilePath: breakLog.logFilePath,
+    workStartedAt: workStartedToday()
   }))
   log.info('Stretchly: showing Long break notification')
   breakPlanner.nextBreakAfterNotification()
@@ -957,7 +968,7 @@ function startBreak ({ startedEarly = false } = {}) {
   breakWins = []
   breakLog.noteBreakShown({ breakType: 'long', startedEarly })
 
-  const { headline, todayLine, usage } = longBreakWindowText({ logFilePath: breakLog.logFilePath })
+  const { headline, todayLine, usage } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday() })
   const windowText = [headline, todayLine]
   const idea = nextIdea ? (nextIdea.map((val, index) => val || windowText[index])) : windowText
   nextIdea = null
@@ -1702,7 +1713,7 @@ ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ d
 
 ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
 
-ipcMain.handle('task-hours-create-task', (event, description) => taskHours.createTask(description))
+ipcMain.handle('task-hours-create-task', (event, description, date) => taskHours.createTask(description, date))
 
 ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTaskDone(taskId))
 

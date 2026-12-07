@@ -144,7 +144,20 @@ export default class TaskHours {
   // Read on every request, so a second window or a hand edit is never overwritten with stale data.
   #read () {
     if (!existsSync(this.filePath)) return { tasks: [], days: {} }
-    return JSON.parse(readFileSync(this.filePath, 'utf8'))
+    const stored = JSON.parse(readFileSync(this.filePath, 'utf8'))
+    // Tasks stored before tasks had a first day get one once, written back so a task given
+    // today does not move on with the days.
+    const withoutFirstDate = stored.tasks.filter(task => !task.firstDate)
+    if (withoutFirstDate.length > 0) {
+      const today = dateKey(Date.now())
+      const chosenDates = Object.keys(stored.days).sort()
+        .map(date => ({ date, chosen: taskIdsChosenOn(stored.days[date]) }))
+      for (const task of withoutFirstDate) {
+        task.firstDate = chosenDates.find(({ chosen }) => chosen.has(task.id))?.date ?? today
+      }
+      this.#write(stored)
+    }
+    return stored
   }
 
   // Written whole to a temporary file and renamed over the old one, so a crash leaves
@@ -155,21 +168,24 @@ export default class TaskHours {
     renameSync(temporaryPath, this.filePath)
   }
 
-  createTask (description) {
+  // A task is listed from `date` on, today when null, so a task made for a past day shows there.
+  createTask (description, date = null) {
     const trimmed = description.trim()
     if (trimmed === '') throw new Error('A task needs a description.')
+    const firstDate = date ?? dateKey(Date.now())
     const stored = this.#read()
     const sameDescription = stored.tasks.filter(task => task.description === trimmed)
-    const open = sameDescription.find(task => !task.done)
-    if (open) return open
-    // A done task is left out of the pickers, so typing it again is how it is picked again.
-    const done = sameDescription.at(-1)
-    if (done) {
-      done.done = false
+    // A done task is left out of the pickers, and a task out of an earlier day's pickers, so
+    // typing it again is how it is picked there.
+    const existing = sameDescription.find(task => !task.done) || sameDescription.at(-1)
+    if (existing) {
+      if (!existing.done && existing.firstDate <= firstDate) return existing
+      existing.done = false
+      if (firstDate < existing.firstDate) existing.firstDate = firstDate
       this.#write(stored)
-      return done
+      return existing
     }
-    const task = { id: stored.tasks.reduce((highest, task) => Math.max(highest, task.id), 0) + 1, description: trimmed, done: false }
+    const task = { id: stored.tasks.reduce((highest, task) => Math.max(highest, task.id), 0) + 1, description: trimmed, done: false, firstDate }
     stored.tasks.push(task)
     this.#write(stored)
     return task
@@ -273,6 +289,16 @@ export default class TaskHours {
     this.#write(stored)
   }
 
+  // When work started today, in epoch milliseconds: the Start typed for today, else the
+  // log's first input today, else null.
+  workStartedAt () {
+    const today = dateKey(Date.now())
+    const midnight = timeOnDate(today, '00:00')
+    const start = (this.#read().days[today] || {}).start ?? null
+    const clock = start ?? firstInputClock(readFocusLogSince(this.focusLogPath, midnight, Date.now()).lines, midnight)
+    return clock === null ? null : timeOnDate(today, clock)
+  }
+
   // Everything the windows show of a day: today when `date` is null, else the `YYYY-MM-DD` it names.
   dayResult ({ date: requestedDate = null } = {}) {
     // Read once, so a request running across midnight sees one today.
@@ -349,7 +375,10 @@ export default class TaskHours {
     for (const segment of callSegments) addTime(segment.task, segment)
 
     const handSetQuartersPerTask = storedDay.handSetQuartersPerTask || {}
-    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id) || task.id in handSetQuartersPerTask)
+    // A task is offered from its first day on; a day it already has time on keeps it whatever its state.
+    const chosenTaskIds = taskIdsChosenOn(storedDay)
+    const listedTasks = stored.tasks.filter(task =>
+      (!task.done && task.firstDate <= date) || secondsPerTask.has(task.id) || chosenTaskIds.has(task.id))
     const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
@@ -481,6 +510,14 @@ function setOrClear (choices, name, task) {
 
 function storedDayOf (stored, date) {
   return stored.days[date] || (stored.days[date] = {})
+}
+
+// The tasks a stored day assigns an entry, chat or site part to or hand-sets hours for.
+function taskIdsChosenOn (storedDay) {
+  const assigned = Object.values(storedDay.assignments || {})
+    .flatMap(({ task, chats = {}, parts = {} }) => [task, ...Object.values(chats), ...Object.values(parts)])
+  const handSet = Object.keys(storedDay.handSetQuartersPerTask || {}).map(Number)
+  return new Set([...assigned, ...handSet].filter(task => typeof task === 'number'))
 }
 
 function emptyAssignment () {
