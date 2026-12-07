@@ -1,7 +1,7 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
-import { drawDayTotal, drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
+import { cell, drawDayTotal, drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
 // Window titles are shown as text, never as markup.
@@ -29,8 +29,9 @@ async function showTaskHours (usageElement, usage) {
       drawDayTotal(document.querySelector('.break-day-total'), result, { withParts: false })
       // A stale log keeps its warning in place of the list.
       if (usage && !usage.warning) {
-        usageElement.classList.add('with-pickers')
-        drawUsage(usageElement, result, actions, { typing: false })
+        usageElement.classList.add('with-choices')
+        drawUsage(usageElement, result, actions, { pickers: false })
+        if (result.entries.length > 0) usageElement.append(cell('Tasks are picked in Tasks and time, from the tray menu.', 'hint'))
       }
     }
   })

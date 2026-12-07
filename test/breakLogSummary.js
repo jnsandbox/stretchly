@@ -305,4 +305,25 @@ describe('long break window usage from the focus log', () => {
     expect(longBreakWindowText({ logFilePath, focusLogPath, workStartedAt: new Date('2026-10-20T08:00:00.000+02:00').getTime() }).usage)
       .toEqual({ warning: 'No window data since 07:30. Is the focus-log extension running?' })
   })
+
+  it('counts as if no start were known when work started later than now, without warning or negative minutes', async () => {
+    await writeLog(startedAtEight)
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:20:00', 2, 'firefox.desktop', 'News')
+    ])
+    const text = longBreakWindowText({ logFilePath, focusLogPath, workStartedAt: new Date('2026-10-20T22:00:00.000+02:00').getTime() })
+    expect(text.headline).toBe('120 minutes since you started')
+    expect(text.usage).toEqual({ entries: [{ name: 'Terminal', duration: '1h 20m' }, { name: 'firefox', duration: '40m' }] })
+  })
+})
+
+describe('the minutes since the last break', () => {
+  it('are never negative, even for a break logged later than now', async () => {
+    await writeLog([
+      { time: '2026-10-20T08:00:00.000+02:00', event: 'start', previous_run_ended_cleanly: true },
+      { time: '2026-10-20T10:05:00.000+02:00', event: 'taken', break_type: 'long', seconds_shown: 300 }
+    ])
+    expect(longBreakWindowText({ logFilePath, focusLogPath }).headline).toBe('0 minutes since your last break')
+  })
 })

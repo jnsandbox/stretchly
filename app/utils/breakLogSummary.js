@@ -19,8 +19,9 @@ function parsedLines (logFilePath) {
   })
 }
 
+// A line stamped later than now (a clock set back) counts as just now.
 function elapsedSince (since, sinceStart) {
-  return { since, minutes: Math.floor((Date.now() - since) / 60000), sinceStart }
+  return { since, minutes: Math.max(0, Math.floor((Date.now() - since) / 60000)), sinceStart }
 }
 
 function countText (count, singularNoun) {
@@ -46,9 +47,10 @@ function timeSinceLastBreak (lines) {
 
 // What the headline counts from: the last real break since work started today, else when
 // work started, so a restart of stretchly never resets it. workStartedAt is epoch
-// milliseconds or null; without it, this falls back to the last break or this run's start.
+// milliseconds or null; without it, or with one later than now, which cannot be when work
+// started, this falls back to the last break or this run's start.
 function timeSinceWorkOrBreak (lines, workStartedAt) {
-  if (workStartedAt === null) return timeSinceLastBreak(lines)
+  if (workStartedAt === null || workStartedAt > Date.now()) return timeSinceLastBreak(lines)
   const lastBreak = lines.findLast(line => isRealBreak(line) && lineTime(line) >= workStartedAt)
   return lastBreak ? elapsedSince(lineTime(lastBreak), false) : elapsedSince(workStartedAt, true)
 }
