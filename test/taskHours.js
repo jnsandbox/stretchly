@@ -605,3 +605,90 @@ describe('the task-hours day total and booked hours', () => {
     expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
   })
 })
+
+// The same log line, on another date at the same time of day.
+function onDate (date, line) {
+  return { ...line, time: line.time.replace('2026-10-20', date) }
+}
+
+describe('the task-hours result for an earlier day', () => {
+  const earlierDate = '2026-10-18'
+
+  it('reads the day from its own lines in a log that runs on past it, and books it from the choices stored for that date', async () => {
+    await writeFocusLog([
+      onDate('2026-10-17', focus('23:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate(earlierDate, focus('08:00:00', 2, 'code.desktop', `${workspaceTitle} - spec.md`)),
+      onDate(earlierDate, focus('10:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate(earlierDate, event('11:00:00', 'lock')),
+      onDate('2026-10-19', event('09:00:00', 'unlock')),
+      onDate('2026-10-19', focus('09:00:00', 3, 'firefox.desktop', 'Docs')),
+      focus('08:00:00', 3, 'firefox.desktop', 'Docs')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    module.assign({ date: earlierDate, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date: earlierDate, entry: 'Terminal', task: tooling.id })
+    module.setStart({ date: earlierDate, start: '08:00' })
+    module.setEnd({ date: earlierDate, end: '11:00' })
+
+    const result = module.dayResult({ date: earlierDate })
+    expect(result).toMatchObject({ date: earlierDate, isToday: false })
+    expect(focusSecondsPerTask(result)).toEqual({ Analysis: 7200, Tooling: 3600 })
+    expect(bookedHoursPerTask(result)).toEqual({ Analysis: 2, Tooling: 1 })
+    expect(entryNamed(result, 'firefox')).toBeUndefined()
+    // Today keeps its own choices.
+    expect(module.dayResult()).toMatchObject({ date: '2026-10-20', isToday: true, start: null, end: null })
+  })
+
+  it('ends focus still open at the end of the day at midnight', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('22:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', focus('08:00:00', 2, 'firefox.desktop', 'Docs'))
+    ])
+    const module = taskHours()
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+
+    expect(focusSecondsPerTask(module.dayResult({ date: earlierDate }))).toEqual({ Tooling: 7200 })
+  })
+
+  it('ends an away spell still open at the end of the day at midnight', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate(earlierDate, event('16:00:00', 'lock')),
+      onDate('2026-10-19', event('08:00:00', 'unlock'))
+    ])
+    const module = taskHours()
+    module.setStart({ date: earlierDate, start: '08:00' })
+    module.setEnd({ date: earlierDate, end: '23:30' })
+
+    const result = module.dayResult({ date: earlierDate })
+    expect(result.leftOut.stretches).toMatchObject([{ from: '16:00', until: '23:30' }])
+    expect(result.dayTotal).toMatchObject({ workSeconds: 28800, bookedHours: 8 })
+  })
+
+  it('marks an earlier day without End as incomplete, booking nothing', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+    module.setStart({ date: earlierDate, start: '08:00' })
+
+    const result = module.dayResult({ date: earlierDate })
+    expect(result.dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+    expect(bookedHoursPerTask(result)).toEqual({ Tooling: 0 })
+  })
+
+  it('names the days before and after, with none after today, and refuses a day after today', async () => {
+    const module = taskHours()
+    expect(module.dayResult({ date: earlierDate })).toMatchObject({ previousDate: '2026-10-17', nextDate: '2026-10-19' })
+    expect(module.dayResult({ date: '2026-10-19' })).toMatchObject({ nextDate: '2026-10-20' })
+    expect(module.dayResult()).toMatchObject({ date: '2026-10-20', previousDate: '2026-10-19', nextDate: null })
+    // The day summer time starts is 23 hours long, and the steps are still calendar days.
+    expect(module.dayResult({ date: '2026-03-30' })).toMatchObject({ previousDate: '2026-03-29', nextDate: '2026-03-31' })
+    expect(() => module.dayResult({ date: '2026-10-21' })).toThrow('after today')
+    expect(() => module.dayResult({ date: '20 October' })).toThrow('not a date')
+  })
+})

@@ -12,7 +12,12 @@
   </head>
   <body>
     <div class="tasks-time">
-      <h1 id="day"></h1>
+      <div class="day-heading">
+        <button id="previous-day">Previous day</button>
+        <h1 id="day"></h1>
+        <span id="day-incomplete" class="incomplete hidden">incomplete</span>
+        <button id="next-day">Next day</button>
+      </div>
       <p id="error" class="hidden"></p>
       <div id="start"></div>
       <div id="end"></div>
@@ -22,7 +27,7 @@
       <div id="day-total"></div>
       <h2>Tasks</h2>
       <div id="task-totals"></div>
-      <h2>Today's usage</h2>
+      <h2 id="usage-heading">Today's usage</h2>
       <div id="usage"></div>
     </div>
   </body>

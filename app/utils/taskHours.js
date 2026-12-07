@@ -16,17 +16,13 @@ const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
 
-function startOfToday () {
-  const midnight = new Date(Date.now())
-  midnight.setHours(0, 0, 0, 0)
-  return midnight.getTime()
-}
-
-// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, in local time.
-function timeOnDate (date, clock) {
+// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, or on the date
+// `daysLater` from it, in local time. Days are counted by calendar, so a day with a clock
+// change still starts at midnight.
+function timeOnDate (date, clock, daysLater = 0) {
   const [year, month, day] = date.split('-').map(Number)
   const [hours, minutes] = clock.split(':').map(Number)
-  return new Date(year, month - 1, day, hours, minutes).getTime()
+  return new Date(year, month - 1, day + daysLater, hours, minutes).getTime()
 }
 
 function dateKey (epochMilliseconds) {
@@ -210,17 +206,26 @@ export default class TaskHours {
     this.write(stored)
   }
 
-  // Today's entries with their chats and site parts, each with its focus seconds and the
+  // A day's entries with their chats and site parts, each with its focus seconds and the
   // task picked for it; each task's focus seconds and booked hours; Start, End, the
-  // left-out stretches and the day total they make.
-  dayResult () {
-    const midnight = startOfToday()
-    const date = dateKey(midnight)
+  // left-out stretches and the day total they make. The day is today when `date` is null,
+  // else the earlier day it names as `YYYY-MM-DD`.
+  dayResult ({ date: requestedDate = null } = {}) {
+    // Read once, so a request running across midnight sees one today.
+    const now = Date.now()
+    const today = dateKey(now)
+    const date = requestedDate ?? today
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`"${date}" is not a date; give it as YYYY-MM-DD.`)
+    if (date > today) throw new Error(`${date} is after today.`)
+    const isToday = date === today
+    const midnight = timeOnDate(date, '00:00')
+    // An earlier day ends at the midnight that closes it: focus and away spells still open then stop there.
+    const dayEnd = isToday ? now : timeOnDate(date, '00:00', 1)
     const stored = this.read()
     const storedDay = stored.days[date] || {}
     const assignments = storedDay.assignments || {}
-    const { lines } = readFocusLogSince(this.focusLogPath, midnight)
-    const stretches = focusStretches(lines, { from: midnight, until: Date.now() })
+    const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
+    const stretches = focusStretches(lines, { from: midnight, until: dayEnd })
     const desktopNames = new Map()
     const entryNames = stretches.map(stretch => entryName(stretch, desktopNames))
     const chatTitles = chatPerStretch(stretches, entryNames)
@@ -247,7 +252,7 @@ export default class TaskHours {
     const complete = startTime !== null && endTime !== null && endTime > startTime
     const leftOutIntervals = storedDay.leftOut
       ? storedDay.leftOut.map(({ from, until }) => ({ from: timeOnDate(date, from), until: timeOnDate(date, until) }))
-      : complete ? proposedLeftOut(awaySpells(lines, Date.now()), startTime, endTime) : []
+      : complete ? proposedLeftOut(awaySpells(lines, dayEnd), startTime, endTime) : []
     const leftOut = {
       edited: Boolean(storedDay.leftOut),
       stretches: leftOutIntervals.map(({ from, until }) => {
@@ -295,7 +300,10 @@ export default class TaskHours {
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
-    return { date, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    const previousDate = dateKey(timeOnDate(date, '00:00', -1))
+    // The view never steps past today.
+    const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
+    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
 }
 
