@@ -196,7 +196,7 @@ describe('the task-hours day result', () => {
 
     const result = module.dayResult()
     expect(entryNamed(result, workspaceEntry).task).toBe(finished.id)
-    expect(result.tasks).toEqual([
+    expect(result.tasks).toMatchObject([
       { id: finished.id, description: 'Finished task', done: true, seconds: 1800, duration: '30m' },
       { id: open.id, description: 'Open task', done: false, seconds: 0, duration: '0m' }
     ])
@@ -235,5 +235,170 @@ describe('the task-hours day result', () => {
     module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: null })
 
     expect(focusSecondsPerTask(module.dayResult())).toEqual({ 'Active learning analysis': 0, Tooling: 1800 })
+  })
+})
+
+function bookedHoursPerTask (result) {
+  return Object.fromEntries(result.tasks.map(task => [task.description, task.bookedHours]))
+}
+
+describe('the task-hours day total and booked hours', () => {
+  it('books nothing and marks the day incomplete until both Start and End are set', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('11:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+
+    const withoutEither = module.dayResult()
+    expect(withoutEither.dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+    expect(bookedHoursPerTask(withoutEither)).toEqual({ Tooling: 0 })
+
+    module.setStart({ date, start: '08:00' })
+    expect(module.dayResult().dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+
+    module.setStart({ date, start: null })
+    module.setEnd({ date, end: '11:00' })
+    expect(module.dayResult().dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+
+    module.setStart({ date, start: '08:00' })
+    const complete = module.dayResult()
+    expect(complete).toMatchObject({ start: '08:00', end: '11:00' })
+    expect(complete.dayTotal).toMatchObject({ incomplete: false, bookedHours: 3 })
+    expect(bookedHoursPerTask(complete)).toEqual({ Tooling: 3 })
+  })
+
+  it('splits the working time over the tasks by focus time, in quarter hours adding up to the rounded day total', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:50:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:30:00', 3, 'firefox.desktop', 'Docs'),
+      // Unassigned time is split over the tasks too.
+      focus('10:00:00', 4, 'org.gnome.Nautilus.desktop', 'Files')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const reading = module.createTask('Reading')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.assign({ date, entry: 'firefox', task: reading.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '16:05' })
+
+    const result = module.dayResult()
+    // 8h05 rounds to 8h, 32 quarters, split 50:40:30 as 13.33, 10.67 and 8.
+    expect(result.dayTotal).toMatchObject({ incomplete: false, workSeconds: 29100, bookedHours: 8 })
+    expect(bookedHoursPerTask(result)).toEqual({ Analysis: 3.25, Tooling: 2.75, Reading: 2 })
+  })
+
+  it('rounds the day total up to the nearest quarter and never books more quarters than it', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:40:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:20:00', 3, 'firefox.desktop', 'Docs'),
+      // No window in focus from here on: time that is split over the tasks too.
+      focus('10:00:00', null, null, null)
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    for (const [entry, description] of [[workspaceEntry, 'Analysis'], ['Terminal', 'Tooling'], ['firefox', 'Reading']]) {
+      module.assign({ date, entry, task: module.createTask(description).id })
+    }
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '15:55' })
+
+    const result = module.dayResult()
+    // 7h55 rounds to 8h; three equal shares of 10.67 quarters each round to 11, which would book 8h15.
+    expect(result.dayTotal.bookedHours).toBe(8)
+    expect(Object.values(bookedHoursPerTask(result)).sort()).toEqual([2.5, 2.75, 2.75])
+  })
+
+  it('proposes away spells of 30 minutes or more between Start and End as left out, until the list is edited', async () => {
+    vi.setSystemTime(new Date('2026-10-20T18:30:00.000+02:00'))
+    await writeFocusLog([
+      // Clipped at Start to 15 minutes, too short to propose.
+      event('07:30:00', 'idle_start'),
+      focus('07:45:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('08:15:00', 'idle_end'),
+      // Overlapping idle and lock make one spell of 40 minutes.
+      event('10:00:00', 'idle_start'),
+      event('10:05:00', 'lock'),
+      event('10:25:00', 'unlock'),
+      event('10:40:00', 'idle_end'),
+      // Too short.
+      event('11:00:00', 'idle_start'),
+      event('11:20:00', 'idle_end'),
+      // A lock and an idle spell that follow each other make one spell of 35 minutes.
+      event('12:00:00', 'lock'),
+      event('12:20:00', 'unlock'),
+      event('12:20:00', 'idle_start'),
+      event('12:35:00', 'idle_end'),
+      // After End.
+      event('17:30:00', 'suspend'),
+      event('18:10:00', 'resume')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '17:00' })
+
+    const proposed = module.dayResult()
+    expect(proposed.leftOut).toEqual({
+      edited: false,
+      stretches: [{ from: '10:00', until: '10:40', seconds: 2400 }, { from: '12:00', until: '12:35', seconds: 2100 }]
+    })
+    // 9h less 1h15.
+    expect(proposed.dayTotal).toMatchObject({ leftOutSeconds: 4500, workSeconds: 27900, bookedHours: 7.75 })
+
+    module.setLeftOut({ date, stretches: [{ from: '12:00', until: '13:00' }, { from: '12:30', until: '13:15' }] })
+    const edited = taskHours().dayResult()
+    expect(edited.leftOut).toEqual({
+      edited: true,
+      stretches: [{ from: '12:00', until: '13:00', seconds: 3600 }, { from: '12:30', until: '13:15', seconds: 2700 }]
+    })
+    // Overlapping stretches leave out their overlap once: 9h less 12:00 to 13:15.
+    expect(edited.dayTotal).toMatchObject({ leftOutSeconds: 4500, workSeconds: 27900, bookedHours: 7.75 })
+
+    module.setLeftOut({ date, stretches: [] })
+    expect(module.dayResult().leftOut).toEqual({ edited: true, stretches: [] })
+    expect(module.dayResult().dayTotal.bookedHours).toBe(9)
+
+    module.setLeftOut({ date, stretches: null })
+    expect(module.dayResult().leftOut).toEqual(proposed.leftOut)
+  })
+
+  it('takes Not work time between Start and End off the working time, once even inside a left-out stretch', async () => {
+    const personalChat = 'Personal chat about holidays'
+    await writeFocusLog([
+      // Before Start, so it takes nothing off.
+      focus('07:00:00', 1, 'steam.desktop', 'Game'),
+      focus('08:00:00', 2, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('10:00:00', 1, 'steam.desktop', 'Game'),
+      focus('10:45:00', 2, 'code.desktop', `${workspaceTitle} - ${personalChat}`),
+      event('11:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, chat: personalChat, task: notWork })
+    module.assign({ date, entry: 'steam', task: notWork })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '12:00' })
+
+    const proposed = module.dayResult()
+    expect(proposed.notWorkSeconds).toBe(7200)
+    // 4h less the hour locked and the hour of Not work after Start.
+    expect(proposed.dayTotal).toMatchObject({ leftOutSeconds: 3600, notWorkSeconds: 3600, workSeconds: 7200, bookedHours: 2 })
+    expect(bookedHoursPerTask(proposed)).toEqual({ Tooling: 2 })
+
+    module.setLeftOut({ date, stretches: [{ from: '10:00', until: '10:30' }, { from: '11:00', until: '12:00' }] })
+    // Half an hour of the game is left out already, so only the rest counts as Not work.
+    expect(module.dayResult().dayTotal).toMatchObject({ leftOutSeconds: 5400, notWorkSeconds: 1800, workSeconds: 7200, bookedHours: 2 })
   })
 })

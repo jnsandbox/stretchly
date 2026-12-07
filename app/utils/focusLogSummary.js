@@ -47,8 +47,8 @@ const extensionQuestion = 'Is the focus-log extension running?'
 // The extension's default log, in the user's home folder.
 export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
 
-const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
-const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
+export const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
+export const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
 // `since`: that line says which window had focus overnight.
@@ -102,9 +102,9 @@ function readExistingFocusLogSince (focusLogPath, since) {
   }
 }
 
-// Returns the stretches of focus in time order, each with its window, app, title and
-// seconds. Lines before `from` only set the state: a stretch that starts before midnight
-// counts for the day before, even the part of it after midnight.
+// Returns the stretches of focus in time order, each with its window, app, title, start
+// time and seconds. Lines before `from` only set the state: a stretch that starts before
+// midnight counts for the day before, even the part of it after midnight.
 export function focusStretches (lines, { from, until }) {
   const stretches = []
   const openAway = new Set()
@@ -112,7 +112,7 @@ export function focusStretches (lines, { from, until }) {
   let previousTime = null
   const addStretch = (endTime) => {
     if (previousTime === null || previousTime < from || focused === null || openAway.size > 0) return
-    stretches.push({ windowId: focused.windowId, appId: focused.appId, title: focused.title, seconds: (endTime - previousTime) / 1000 })
+    stretches.push({ windowId: focused.windowId, appId: focused.appId, title: focused.title, startTime: previousTime, seconds: (endTime - previousTime) / 1000 })
   }
   for (const line of lines) {
     const time = lineTime(line)
@@ -221,6 +221,15 @@ function jitsiRoom (pageTitle) {
   if (pageTitle.includes(' | Jitsi Meet')) return pageTitle.split(' | Jitsi Meet')[0]
   if (pageTitle.startsWith('jitsi.') && pageTitle.includes('/')) return lastPathPart(pageTitle, '/')
   return null
+}
+
+// The part of a known Brave site a window shows, such as a Mattermost chat, with the name
+// of the line its site gathers unlisted parts on; null for any other window.
+export function sitePart (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId) return null
+  const pageTitle = bravePageTitle(focusedWindow.title)
+  const site = braveSites.find(candidate => candidate.matches(pageTitle))
+  return site ? { name: site.partOf(pageTitle), restName: site.restName } : null
 }
 
 function braveSiteEntryName (site) {
