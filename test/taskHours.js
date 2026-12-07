@@ -208,7 +208,7 @@ describe('the task-hours day result', () => {
     const finished = module.createTask('Finished task')
     module.markTaskDone(finished.id)
 
-    expect(module.createTask('  Finished task ')).toEqual({ id: finished.id, description: 'Finished task', done: false })
+    expect(module.createTask('  Finished task ')).toMatchObject({ id: finished.id, description: 'Finished task', done: false })
     expect(module.dayResult().tasks).toMatchObject([{ id: finished.id, description: 'Finished task', done: false }])
   })
 
@@ -883,5 +883,117 @@ describe('the task-hours result for an earlier day', () => {
     expect(module.dayResult({ date: '2026-03-30' })).toMatchObject({ previousDate: '2026-03-29', nextDate: '2026-03-31' })
     expect(() => module.dayResult({ date: '2026-10-21' })).toThrow('after today')
     expect(() => module.dayResult({ date: '20 October' })).toThrow('not a date')
+  })
+})
+
+describe('the days a task is listed on', () => {
+  function descriptions (result) {
+    return result.tasks.map(task => task.description)
+  }
+
+  it('lists a task from the day it was created on, not on the days before', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.createTask('Tooling')
+
+    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual([])
+    expect(descriptions(module.dayResult())).toEqual(['Tooling'])
+    vi.setSystemTime(new Date('2026-10-21T12:00:00.000+02:00'))
+    expect(descriptions(module.dayResult())).toEqual(['Tooling'])
+  })
+
+  it('lists a task created while viewing a past day from that day on', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.createTask('November hours', '2026-10-18')
+
+    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual([])
+    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['November hours'])
+    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual(['November hours'])
+  })
+
+  it('moves a task\'s first day back when its description is typed on an earlier day, open or done', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    const open = module.createTask('Open task')
+    const finished = module.createTask('Finished task')
+    module.markTaskDone(finished.id)
+
+    expect(module.createTask('Open task', '2026-10-18').id).toBe(open.id)
+    expect(module.createTask('Finished task', '2026-10-17').id).toBe(finished.id)
+    // Typing it on a later day leaves the earlier first day.
+    module.createTask('Open task', '2026-10-19')
+
+    expect(descriptions(module.dayResult({ date: '2026-10-16' }))).toEqual([])
+    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual(['Finished task'])
+    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['Open task', 'Finished task'])
+  })
+
+  it('keeps a task on an earlier day it has time, an assignment or hand-set hours on', async () => {
+    await writeFocusLog([
+      onDate('2026-10-17', focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-17', event('09:00:00', 'lock')),
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const withTime = module.createTask('With time')
+    const assignedOnly = module.createTask('Assigned only')
+    const handSet = module.createTask('Hand-set')
+    module.assign({ date: '2026-10-17', entry: 'Terminal', task: withTime.id })
+    module.assign({ date: '2026-10-16', entry: 'Gone from the log', task: assignedOnly.id })
+    module.setBookedHours({ date: '2026-10-15', task: handSet.id, hours: '1' })
+
+    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual(['With time'])
+    expect(descriptions(module.dayResult({ date: '2026-10-16' }))).toEqual(['Assigned only'])
+    expect(descriptions(module.dayResult({ date: '2026-10-15' }))).toEqual(['Hand-set'])
+  })
+
+  it('gives a stored task without a first day its earliest day with an assignment or hand-set hours, else today, and keeps it', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    await writeFile(taskHoursPath, JSON.stringify({
+      tasks: [
+        { id: 1, description: 'Chat task', done: false },
+        { id: 2, description: 'Hand-set task', done: false },
+        { id: 3, description: 'New today', done: false },
+        { id: 4, description: 'Done task', done: true }
+      ],
+      days: {
+        '2026-10-16': { assignments: { Terminal: { task: null, chats: { 'Some chat': 1 }, parts: {} } } },
+        '2026-10-17': { handSetQuartersPerTask: { 2: 4 }, assignments: { Terminal: { task: 1, chats: {}, parts: {} } } },
+        '2026-10-18': { assignments: { 'Brave · GitLab': { task: null, chats: {}, parts: { 'perception / tooling': 4 } } } }
+      }
+    }))
+
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-15' }))).toEqual([])
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-16' }))).toEqual(['Chat task'])
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-19' }))).toEqual(['Chat task', 'Hand-set task'])
+    expect(descriptions(taskHours().dayResult())).toEqual(['Chat task', 'Hand-set task', 'New today'])
+    // The first days given are stored, so a task made today does not move on with the days.
+    vi.setSystemTime(new Date('2026-10-22T12:00:00.000+02:00'))
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-19' }))).toEqual(['Chat task', 'Hand-set task'])
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-21' }))).toEqual(['Chat task', 'Hand-set task', 'New today'])
+    // The done task is listed on the day it holds a part's assignment.
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-18' }))).toEqual(['Chat task', 'Hand-set task', 'Done task'])
+  })
+})
+
+describe('when work started today', () => {
+  it('is the Start typed for today, else the log\'s first input today, else unknown', async () => {
+    await writeFocusLog([
+      onDate('2026-10-19', focus('07:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', event('18:00:00', 'lock')),
+      event('08:05:00', 'unlock'),
+      focus('08:05:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    module.setStart({ date: '2026-10-19', start: '06:30' })
+    expect(module.workStartedAt()).toBe(new Date('2026-10-20T08:05:00.000+02:00').getTime())
+
+    module.setStart({ date: '2026-10-20', start: '07:45' })
+    expect(module.workStartedAt()).toBe(new Date('2026-10-20T07:45:00.000+02:00').getTime())
+
+    await writeFocusLog([onDate('2026-10-19', focus('07:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'))])
+    module.setStart({ date: '2026-10-20', start: null })
+    expect(module.workStartedAt()).toBe(null)
   })
 })
