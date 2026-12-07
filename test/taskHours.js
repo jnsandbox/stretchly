@@ -558,15 +558,15 @@ describe('the task-hours day total and booked hours', () => {
     expect(cleared.dayTotal).toMatchObject({ leftOutSeconds: 3600, breakSeconds: 0, workSeconds: 27000 })
   })
 
-  it('reads a breaks amount as minutes, hours, or hours and minutes, and refuses anything else', async () => {
+  it('reads a breaks amount as minutes, whole or decimal hours, or hours and minutes, and refuses anything else', async () => {
     await writeFocusLog([focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`)])
     const module = taskHours()
     const { date } = module.dayResult()
-    for (const [typed, seconds] of [['45', 2700], ['90m', 5400], ['1h', 3600], ['1h30', 5400], ['1h 30m', 5400], ['1:15', 4500], ['1.15', 4500], [' 2H ', 7200]]) {
+    for (const [typed, seconds] of [['45', 2700], ['90m', 5400], ['1h', 3600], ['1h30', 5400], ['1h 30m', 5400], ['1:15', 4500], [' 2H ', 7200], ['1.25h', 4500], ['1,5h', 5400], ['1.25', 4500], ['0.75', 2700], ['.5h', 1800]]) {
       module.setBreaks({ date, breaks: typed })
       expect(module.dayResult().breaks.seconds, typed).toBe(seconds)
     }
-    for (const typed of ['an hour', '1:5', '-30', '1h75']) {
+    for (const typed of ['an hour', '1:5', '-30', '1h75', '1.5m', '1.2.5']) {
       expect(() => module.setBreaks({ date, breaks: typed }), typed).toThrow('not an amount of time')
     }
   })

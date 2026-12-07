@@ -519,16 +519,19 @@ export default class TaskHours {
   }
 }
 
-// Takes minutes like `45` or `90m`, hours like `1h`, and hours with minutes like `1h30`,
-// `1h 30m`, `1:15` or `1.15`.
+// Takes minutes like `45` or `90m`, hours like `1h`, decimal hours like `1.25h` or `1,5`,
+// and hours with minutes like `1h30`, `1h 30m` or `1:15`. A bare number with a point or
+// comma is decimal hours, as in the booked hours fields, never hours and minutes.
 function parsedMinutes (typed) {
   const text = typed.trim().toLowerCase()
   const minutesOnly = /^(\d+)m?$/.exec(text)
   if (minutesOnly) return Number(minutesOnly[1])
-  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text) || /^(\d+)[:.](\d{2})$/.exec(text)
+  const decimalHours = /^(\d*[.,]\d+)h?$/.exec(text)
+  if (decimalHours) return Math.round(Number(decimalHours[1].replace(',', '.')) * 60)
+  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text) || /^(\d+):(\d{2})$/.exec(text)
   const minutes = Number(hoursAndMinutes?.[2] ?? 0)
   if (!hoursAndMinutes || minutes > 59) {
-    throw new Error(`"${typed}" is not an amount of time; type it like 1h, 45, 1:15 or 1h30.`)
+    throw new Error(`"${typed}" is not an amount of time; type it like 1h, 1.25h, 45, 1:15 or 1h30.`)
   }
   return Number(hoursAndMinutes[1]) * 60 + minutes
 }

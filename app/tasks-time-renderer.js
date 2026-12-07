@@ -131,7 +131,7 @@ function drawBreaks ({ date, breaks }) {
   container.replaceChildren()
   const field = document.createElement('input')
   field.type = 'text'
-  field.placeholder = 'like 1h or 45'
+  field.placeholder = 'like 1h or 1.25h'
   const storedText = breaks === null ? '' : breaks.duration
   field.value = storedText
   // Redrawing removes the field, which blurs it, so the field is done after its first save or Escape.
