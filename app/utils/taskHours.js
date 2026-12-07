@@ -110,6 +110,13 @@ function callIdentity (room) {
   return room.toLowerCase()
 }
 
+// The task picked for a call's room under any spelling of it, the call's own spelling first.
+function roomChoice (assignedParts, call) {
+  if (call.name in assignedParts) return assignedParts[call.name]
+  const spelling = Object.keys(assignedParts).find(part => callIdentity(part) === call.identity)
+  return spelling === undefined ? null : assignedParts[spelling]
+}
+
 // A call ends at the end of its last focus too, so a call watched in a focused tab that logs
 // nothing new is not cut short. The page title replaces the address once the page loads, so
 // the last form of a room's name seen names it.
@@ -162,8 +169,16 @@ export default class TaskHours {
     const trimmed = description.trim()
     if (trimmed === '') throw new Error('A task needs a description.')
     const stored = this.read()
-    const existing = stored.tasks.find(task => task.description === trimmed && !task.done)
-    if (existing) return existing
+    const sameDescription = stored.tasks.filter(task => task.description === trimmed)
+    const open = sameDescription.find(task => !task.done)
+    if (open) return open
+    // A done task is left out of the pickers, so typing it again is how it is picked again.
+    const done = sameDescription.at(-1)
+    if (done) {
+      done.done = false
+      this.write(stored)
+      return done
+    }
     const task = { id: stored.tasks.reduce((highest, task) => Math.max(highest, task.id), 0) + 1, description: trimmed, done: false }
     stored.tasks.push(task)
     this.write(stored)
@@ -411,7 +426,7 @@ export default class TaskHours {
           bookedUntil: Math.max(bookedFrom, bookedUntil),
           edited: Boolean(editedTimes.start || editedTimes.end),
           // The call's own choice holds even when its room is too short to list in the usage list.
-          task: assignedParts[call.name] ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
+          task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
         }
       })
     const away = awaySpells(lines, dayEnd, ['lock', 'suspend'])
