@@ -7,12 +7,10 @@ const newTaskChoice = 'new-task'
 
 // Workspaces whose chats are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
-// A typed Start that is complete enough to store. The task-hours module still checks the hours and minutes.
+// A typed time of day complete enough to store; the task-hours module still checks its hours and minutes.
 const completeTime = /^\s*\d{1,2}[:.]\d{2}\s*$/
 
-// Returns the window's `change`, which runs a change through the task-hours module and
-// redraws, and `redraw`, which draws a fresh day result and says whether it could load one.
-// `shownDate` gives the date to draw, or null for today.
+// `redraw` says whether it could load a day result, so a window can fall back without one.
 export function taskHoursActions ({ errorElement, draw, shownDate = () => null }) {
   const showError = (error) => {
     errorElement.textContent = `Could not save or load task hours: ${error.message}`
@@ -43,7 +41,7 @@ export function taskHoursActions ({ errorElement, draw, shownDate = () => null }
   return actions
 }
 
-function cell (text, ...classNames) {
+export function cell (text, ...classNames) {
   const element = document.createElement('span')
   element.textContent = text
   element.classList.add(...classNames)
@@ -168,7 +166,7 @@ export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
     container.append(
       cell('Start to End', 'name'), cell(dayTotal.spanDuration, 'duration'),
       cell('Left out', 'name'), cell(`− ${dayTotal.leftOutDuration}`, 'duration'),
-      cell('Not work', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
+      cell('Not work in working time', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
       cell('Working time', 'name', 'sum'), cell(dayTotal.workDuration, 'duration', 'sum')
     )
   }
@@ -185,9 +183,8 @@ export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
 
 export function drawUsage (usage, result, actions) {
   usage.replaceChildren()
-  if (result.entries.length === 0) {
-    const when = result.isToday ? 'today' : 'on this day'
-    usage.append(cell(`No window data ${when}. Is the focus-log extension running?`, 'empty'))
+  if (result.usageWarning !== null) {
+    usage.append(cell(result.usageWarning, 'empty'))
     return
   }
   for (const entry of result.entries) {

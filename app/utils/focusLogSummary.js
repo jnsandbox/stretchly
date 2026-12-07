@@ -6,8 +6,8 @@ import { lineTime, padded, parsedLogLine } from './logLines.js'
 
 // VS Code reports either app ID, depending on how it was installed.
 export const vsCodeAppIds = new Set(['code.desktop', 'com.microsoft.VSCode.desktop'])
-export const sshLabelPrefix = 'SSH: '
-export const devContainerLabelPrefix = 'Dev Container: '
+const sshLabelPrefix = 'SSH: '
+const devContainerLabelPrefix = 'Dev Container: '
 const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
 // Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
@@ -45,7 +45,7 @@ export const otherEntryName = 'Other'
 const listedEntrySeconds = 10 * 60
 
 const newlineByte = 0x0a
-const extensionQuestion = 'Is the focus-log extension running?'
+export const extensionQuestion = 'Is the focus-log extension running?'
 
 // The extension's default log, in the user's home folder.
 export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
@@ -78,14 +78,6 @@ export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)
   const spells = []
   const openAway = new Set()
   let spellStart = null
-  const addSpell = (spell) => {
-    const previous = spells[spells.length - 1]
-    if (previous && spell.from <= previous.until) {
-      previous.until = Math.max(previous.until, spell.until)
-    } else {
-      spells.push(spell)
-    }
-  }
   const isAway = () => kinds.some(kind => openAway.has(kind))
   for (const line of lines) {
     const wasAway = isAway()
@@ -94,11 +86,25 @@ export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)
     if (!wasAway && isAway()) {
       spellStart = line.event === 'idle_start' ? time - idleDelayMilliseconds : time
     } else if (wasAway && !isAway()) {
-      addSpell({ from: spellStart, until: time })
+      spells.push({ from: spellStart, until: time })
     }
   }
-  if (isAway()) addSpell({ from: spellStart, until })
-  return spells
+  if (isAway()) spells.push({ from: spellStart, until })
+  return mergedIntervals(spells)
+}
+
+// Intervals that overlap or touch joined into one, in time order.
+export function mergedIntervals (intervals) {
+  const merged = []
+  for (const { from, until } of [...intervals].sort((first, second) => first.from - second.from)) {
+    const previous = merged[merged.length - 1]
+    if (previous && from <= previous.until) {
+      previous.until = Math.max(previous.until, until)
+    } else {
+      merged.push({ from, until })
+    }
+  }
+  return merged
 }
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
@@ -239,7 +245,7 @@ function appName (appId, desktopNames) {
 // Names the workspace a VS Code window title belongs to. The user's window.title setting
 // puts the remote label and the folder first. A dev container is named by its container
 // and folder, and by the folder alone while it connects or when the two names match.
-export function vsCodeWorkspace (title) {
+function vsCodeWorkspace (title) {
   if (!title || title === 'Visual Studio Code') return unattributed
   if (title.startsWith('dev-container+')) {
     // While a container connects, the title is the raw remote authority: hex-encoded JSON naming the host folder.
@@ -252,7 +258,7 @@ export function vsCodeWorkspace (title) {
       return unattributed
     }
   }
-  const segments = title.split(' - ').filter(segment => segment !== '')
+  const segments = vsCodeTitleSegments(title)
   if (segments.length === 0) return unattributed
   const folder = segments.length > 1 ? segments[1] : '(no folder)'
   if (segments[0].startsWith(devContainerLabelPrefix)) {
@@ -262,6 +268,19 @@ export function vsCodeWorkspace (title) {
   }
   if (segments[0].startsWith(sshLabelPrefix)) return `${segments[0]} / ${folder}`
   return segments[0]
+}
+
+function vsCodeTitleSegments (title) {
+  return title.split(' - ').filter(segment => segment !== '')
+}
+
+// The editor tab a VS Code title ends with, after the remote label and the folder.
+export function vsCodeTab (title) {
+  if (!title) return null
+  const segments = vsCodeTitleSegments(title)
+  const isRemote = segments.length > 0 && (segments[0].startsWith(sshLabelPrefix) || segments[0].startsWith(devContainerLabelPrefix))
+  const tab = segments.slice(isRemote ? 2 : 1).join(' - ').replace(/^● /, '').trim()
+  return tab === '' ? null : tab
 }
 
 // A Brave window's title is its page's, with the browser's suffix and any unread count stripped.
@@ -295,10 +314,16 @@ function jitsiRoom (pageTitle) {
 // The part of a known Brave site a window shows, such as a Mattermost chat, with the name
 // of the line its site gathers unlisted parts on; null for any other window.
 export function sitePart (focusedWindow) {
+  const shown = braveSitePage(focusedWindow)
+  return shown ? { name: shown.site.partOf(shown.pageTitle), restName: shown.site.restName } : null
+}
+
+// The known Brave site a window shows, with its page title, or null for any other window.
+function braveSitePage (focusedWindow) {
   if (focusedWindow.appId !== braveAppId) return null
   const pageTitle = bravePageTitle(focusedWindow.title)
   const site = braveSites.find(candidate => candidate.matches(pageTitle))
-  return site ? { name: site.partOf(pageTitle), restName: site.restName } : null
+  return site ? { site, pageTitle } : null
 }
 
 function braveSiteEntryName (site) {
@@ -310,9 +335,8 @@ export const jitsiEntryName = braveSiteEntryName(jitsiSite)
 
 // The Jitsi room a window shows, named as its site part, or null for any other window.
 export function jitsiRoomOf (focusedWindow) {
-  if (focusedWindow.appId !== braveAppId) return null
-  const pageTitle = bravePageTitle(focusedWindow.title)
-  return jitsiSite.matches(pageTitle) ? jitsiSite.partOf(pageTitle) : null
+  const shown = braveSitePage(focusedWindow)
+  return shown && shown.site === jitsiSite ? jitsiSite.partOf(shown.pageTitle) : null
 }
 
 export function entryName (focusedWindow, desktopNames) {

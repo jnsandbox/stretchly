@@ -18,9 +18,7 @@ function showUsage (usageElement, usage) {
   }
 }
 
-// Start, the per-task focus times and booked hours, the day total, and a task picker
-// beside every usage entry. When the task-hours file cannot be read, the break still
-// shows the plain usage list.
+// When the task-hours file cannot be read, the break still shows the plain usage list.
 async function showTaskHours (usageElement, usage) {
   const actions = taskHoursActions({
     errorElement: document.querySelector('.break-task-hours-error'),

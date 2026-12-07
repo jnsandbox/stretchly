@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock,
-  focusStretches, jitsiEntryName, jitsiRoomOf, listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix,
-  vsCodeAppIds
+  awaySpells, clockText, defaultFocusLogPath, durationText, entryName, extensionQuestion, firstInputClock, focusStretches,
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart, vsCodeAppIds,
+  vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -17,9 +17,8 @@ const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
 
-// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, or on the date
-// `daysLater` from it, in local time. Days are counted by calendar, so a day with a clock
-// change still starts at midnight.
+// Days are counted by calendar, not by 24 hours, so a day with a clock change still starts
+// at midnight.
 function timeOnDate (date, clock, daysLater = 0) {
   const [year, month, day] = date.split('-').map(Number)
   const [hours, minutes] = clock.split(':').map(Number)
@@ -31,15 +30,6 @@ function dateKey (epochMilliseconds) {
   return `${day.getFullYear()}-${padded(day.getMonth() + 1)}-${padded(day.getDate())}`
 }
 
-// The editor tab a VS Code title ends with, after the remote label and the folder.
-function vsCodeTab (title) {
-  if (!title) return null
-  const segments = title.split(' - ').filter(segment => segment !== '')
-  const isRemote = segments.length > 0 && (segments[0].startsWith(sshLabelPrefix) || segments[0].startsWith(devContainerLabelPrefix))
-  const tab = segments.slice(isRemote ? 2 : 1).join(' - ').replace(/^● /, '').trim()
-  return tab === '' ? null : tab
-}
-
 // A Claude chat's title reads as prose; a file tab is a single word.
 function isChat (tab) {
   return tab.includes(' ') || tab.endsWith('…') || tab === 'Claude Code'
@@ -49,9 +39,8 @@ function chatIdentity (chatTitle) {
   return chatTitle.replace(/…$/, '').slice(0, chatIdentityLength)
 }
 
-// The chat title each stretch counts toward, or null outside VS Code. Time on any other
-// tab counts toward the chat last focused in the same window and workspace, and toward
-// the workspace when there was none.
+// A file tab is worked on for the chat last focused in its window and workspace, so its
+// time counts toward that chat; null when there was none, or outside VS Code.
 function chatPerStretch (stretches, entryNames) {
   const lastChatPerWindow = new Map()
   return stretches.map((stretch, index) => {
@@ -95,9 +84,11 @@ function taskOfStretch (stretch, entry, chatTitle) {
   return child && child.task !== null ? child.task : entry.task
 }
 
-function secondsWithin (interval, intervals) {
-  return intervals.reduce((total, { from, until }) =>
-    total + Math.max(0, Math.min(until, interval.until) - Math.max(from, interval.from)) / 1000, 0)
+// The parts of `intervals` inside `bounds`.
+function clipped (intervals, bounds) {
+  return intervals
+    .map(({ from, until }) => ({ from: Math.max(from, bounds.from), until: Math.min(until, bounds.until) }))
+    .filter(({ from, until }) => until > from)
 }
 
 function stretchInterval (stretch) {
@@ -110,9 +101,15 @@ function callIdentity (room) {
   return room.toLowerCase()
 }
 
-// A call ends at the end of its last focus too, so a call watched in a focused tab that logs
-// nothing new is not cut short. The page title replaces the address once the page loads, so
-// the last form of a room's name seen names it.
+// The task picked for a call's room under any spelling of it, the call's own spelling first.
+function roomChoice (assignedParts, call) {
+  if (call.name in assignedParts) return assignedParts[call.name]
+  const spelling = Object.keys(assignedParts).find(part => callIdentity(part) === call.identity)
+  return spelling === undefined ? null : assignedParts[spelling]
+}
+
+// A call runs to the end of its last focus, since a focused tab may log nothing new. The
+// last spelling seen names a room, because the page title replaces its address.
 function proposedCalls (lines, stretches, { from, until }) {
   const callsByIdentity = new Map()
   const extendCall = (room, focusedWindow, firstTime, lastTime) => {
@@ -145,14 +142,14 @@ export default class TaskHours {
   }
 
   // Read on every request, so a second window or a hand edit is never overwritten with stale data.
-  read () {
+  #read () {
     if (!existsSync(this.filePath)) return { tasks: [], days: {} }
     return JSON.parse(readFileSync(this.filePath, 'utf8'))
   }
 
   // Written whole to a temporary file and renamed over the old one, so a crash leaves
   // either the old file or the new one, never half of one.
-  write (stored) {
+  #write (stored) {
     const temporaryPath = `${this.filePath}.tmp`
     writeFileSync(temporaryPath, JSON.stringify(stored, null, 2) + '\n')
     renameSync(temporaryPath, this.filePath)
@@ -161,28 +158,36 @@ export default class TaskHours {
   createTask (description) {
     const trimmed = description.trim()
     if (trimmed === '') throw new Error('A task needs a description.')
-    const stored = this.read()
-    const existing = stored.tasks.find(task => task.description === trimmed && !task.done)
-    if (existing) return existing
+    const stored = this.#read()
+    const sameDescription = stored.tasks.filter(task => task.description === trimmed)
+    const open = sameDescription.find(task => !task.done)
+    if (open) return open
+    // A done task is left out of the pickers, so typing it again is how it is picked again.
+    const done = sameDescription.at(-1)
+    if (done) {
+      done.done = false
+      this.#write(stored)
+      return done
+    }
     const task = { id: stored.tasks.reduce((highest, task) => Math.max(highest, task.id), 0) + 1, description: trimmed, done: false }
     stored.tasks.push(task)
-    this.write(stored)
+    this.#write(stored)
     return task
   }
 
   markTaskDone (taskId) {
-    const stored = this.read()
+    const stored = this.#read()
     storedTask(stored, taskId).done = true
-    this.write(stored)
+    this.#write(stored)
   }
 
   // Assigns an entry, or one of its chats or site parts, to a task ID or `notWork`; null
   // clears the choice, so a chat or part goes back to its entry's task.
   assign ({ date, entry, chat = null, part = null, task }) {
-    const stored = this.read()
-    const day = stored.days[date] || (stored.days[date] = {})
+    const stored = this.#read()
+    const day = storedDayOf(stored, date)
     const assignments = day.assignments || (day.assignments = {})
-    const entryAssignment = assignments[entry] || (assignments[entry] = { task: null, chats: {}, parts: {} })
+    const entryAssignment = assignments[entry] || (assignments[entry] = emptyAssignment())
     if (chat !== null) {
       // Keyed like the chat itself, so a choice holds under the cut-off and the full title.
       setOrClear(entryAssignment.chats, chatIdentity(chat), task)
@@ -191,17 +196,17 @@ export default class TaskHours {
     } else {
       entryAssignment.task = task
     }
-    this.write(stored)
+    this.#write(stored)
   }
 
   // Stores the time of day the work started, typed as hours and minutes; empty text or
   // null clears it.
   setStart ({ date, start }) {
-    this.setDayValue(date, 'start', typedTimeOfDay(start))
+    this.#setDayValue(date, 'start', typedTimeOfDay(start))
   }
 
   setEnd ({ date, end }) {
-    this.setDayValue(date, 'end', typedTimeOfDay(end))
+    this.#setDayValue(date, 'end', typedTimeOfDay(end))
   }
 
   // Replaces the proposed left-out stretches for the day with `[{ from, until }]`, typed
@@ -213,7 +218,7 @@ export default class TaskHours {
     for (const { from, until } of parsed || []) {
       if (until <= from) throw new Error(`A left-out stretch must end after it starts, not ${from} to ${until}.`)
     }
-    this.setDayValue(date, 'leftOut', parsed)
+    this.#setDayValue(date, 'leftOut', parsed)
   }
 
   // Stores a call's start and end for the day, typed like Start; null or empty text leaves
@@ -221,26 +226,22 @@ export default class TaskHours {
   setCallTimes ({ date, call, start, end }) {
     const editedTimes = { start: typedTimeOfDay(start), end: typedTimeOfDay(end) }
     if (editedTimes.start !== null || editedTimes.end !== null) {
-      const proposal = editedTimes.start === null || editedTimes.end === null ? this.proposedCall(date, call) : null
+      const proposal = editedTimes.start === null || editedTimes.end === null ? this.#proposedCall(date, call) : null
       const startTime = editedTimes.start === null ? proposal.from : timeOnDate(date, editedTimes.start)
       const endTime = editedTimes.end === null ? proposal.until : timeOnDate(date, editedTimes.end)
       if (endTime <= startTime) {
         throw new Error(`A call must end after it starts, not ${clockText(startTime)} to ${clockText(endTime)}.`)
       }
     }
-    const stored = this.read()
-    const day = stored.days[date] || (stored.days[date] = {})
-    const calls = day.calls || (day.calls = {})
-    if (editedTimes.start === null && editedTimes.end === null) {
-      delete calls[callIdentity(call)]
-      if (Object.keys(calls).length === 0) delete day.calls
-    } else {
-      calls[callIdentity(call)] = Object.fromEntries(Object.entries(editedTimes).filter(([, time]) => time !== null))
-    }
-    this.write(stored)
+    const stored = this.#read()
+    const edited = editedTimes.start === null && editedTimes.end === null
+      ? null
+      : Object.fromEntries(Object.entries(editedTimes).filter(([, time]) => time !== null))
+    setOrClearInDay(storedDayOf(stored, date), 'calls', callIdentity(call), edited)
+    this.#write(stored)
   }
 
-  proposedCall (date, room) {
+  #proposedCall (date, room) {
     const midnight = timeOnDate(date, '00:00')
     const dayEnd = Math.min(Date.now(), timeOnDate(date, '00:00', 1))
     const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
@@ -254,35 +255,25 @@ export default class TaskHours {
   // Fixes a task's booked hours for the day, typed as decimal hours and kept as whole
   // quarter hours; empty text or null clears it, so the task goes back to its share.
   setBookedHours ({ date, task, hours }) {
-    const stored = this.read()
+    const stored = this.#read()
     storedTask(stored, task)
     const quarters = typedQuarters(hours)
-    const day = stored.days[date] || (stored.days[date] = {})
-    const handSetQuartersPerTask = day.handSetQuartersPerTask || (day.handSetQuartersPerTask = {})
-    if (quarters === null) {
-      delete handSetQuartersPerTask[task]
-      if (Object.keys(handSetQuartersPerTask).length === 0) delete day.handSetQuartersPerTask
-    } else {
-      handSetQuartersPerTask[task] = quarters
-    }
-    this.write(stored)
+    setOrClearInDay(storedDayOf(stored, date), 'handSetQuartersPerTask', task, quarters)
+    this.#write(stored)
   }
 
-  setDayValue (date, key, value) {
-    const stored = this.read()
-    const day = stored.days[date] || (stored.days[date] = {})
+  #setDayValue (date, key, value) {
+    const stored = this.#read()
+    const day = storedDayOf(stored, date)
     if (value === null) {
       delete day[key]
     } else {
       day[key] = value
     }
-    this.write(stored)
+    this.#write(stored)
   }
 
-  // A day's entries with their chats and site parts, each with its focus seconds and the
-  // task picked for it; each task's focus seconds and booked hours; Start, End, the
-  // left-out stretches and the day total they make. The day is today when `date` is null,
-  // else the earlier day it names as `YYYY-MM-DD`.
+  // Everything the windows show of a day: today when `date` is null, else the `YYYY-MM-DD` it names.
   dayResult ({ date: requestedDate = null } = {}) {
     // Read once, so a request running across midnight sees one today.
     const now = Date.now()
@@ -294,7 +285,7 @@ export default class TaskHours {
     const midnight = timeOnDate(date, '00:00')
     // An earlier day ends at the midnight that closes it: focus and away spells still open then stop there.
     const dayEnd = isToday ? now : timeOnDate(date, '00:00', 1)
-    const stored = this.read()
+    const stored = this.#read()
     const storedDay = stored.days[date] || {}
     const assignments = storedDay.assignments || {}
     const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
@@ -307,7 +298,7 @@ export default class TaskHours {
     const entries = listedEntries(stretches).map(({ name, seconds, parts }) => {
       const entry = { name, seconds, duration: durationText(seconds) }
       if (name === otherEntryName) return entry
-      const entryAssignment = assignments[name] || { task: null, chats: {}, parts: {} }
+      const entryAssignment = assignments[name] || emptyAssignment()
       entry.task = entryAssignment.task
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= listedChatSeconds)
@@ -324,10 +315,11 @@ export default class TaskHours {
     // A day without both, or with End before Start, books nothing.
     const complete = startTime !== null && endTime !== null && endTime > startTime
     const entryByName = new Map(entries.map(entry => [entry.name, entry]))
-    const { calls, callIntervals, callSegments } = this.bookedCalls({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName })
+    const lockedOrSuspended = awaySpells(lines, dayEnd, ['lock', 'suspend'])
+    const { calls, callIntervals, callSegments } = this.#bookedCalls({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName, lockedOrSuspended })
     // Idle time in a call is listening to it, so it is never proposed as left out.
     const awayFromWork = mergedIntervals([
-      ...awaySpells(lines, dayEnd, ['lock', 'suspend']),
+      ...lockedOrSuspended,
       ...awaySpells(lines, dayEnd, ['idle']).flatMap(idle => workingIntervals(idle.from, idle.until, callIntervals))
     ])
     const leftOutIntervals = storedDay.leftOut
@@ -342,14 +334,12 @@ export default class TaskHours {
     }
     const working = complete ? workingIntervals(startTime, endTime, leftOutIntervals) : []
 
-    // Focus time is the whole day's; the working time is split by focus within it, so
-    // evening use of a task's windows never shifts the split. A call takes every second
-    // of itself from whichever window had focus.
+    // The working time is split by focus within it only, so evening use never shifts the split.
     const secondsPerTask = new Map()
     const workingSecondsPerTask = new Map()
     const addTime = (task, interval) => {
       addSeconds(secondsPerTask, task, (interval.until - interval.from) / 1000)
-      addSeconds(workingSecondsPerTask, task, secondsWithin(interval, working))
+      addSeconds(workingSecondsPerTask, task, intervalsSeconds(clipped(working, interval)))
     }
     stretches.forEach((stretch, index) => {
       const task = taskOfStretch(stretch, entryByName.get(entryNames[index]), chatTitles[index])
@@ -388,38 +378,38 @@ export default class TaskHours {
     const previousDate = dateKey(timeOnDate(date, '00:00', -1))
     // The view never steps past today.
     const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
-    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    const usageWarning = entries.length === 0 ? `No window data ${isToday ? 'today' : 'on this day'}. ${extensionQuestion}` : null
+    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
 
   // A meeting listened to is booked in full, so idle time stays in a call and only a lock
   // or suspend comes off it. A second inside two calls goes to the later one only.
-  bookedCalls ({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName }) {
+  #bookedCalls ({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName, lockedOrSuspended }) {
     const focusOnly = new Set(this.focusOnlyJitsiRooms().map(callIdentity))
     const editedTimesPerCall = storedDay.calls || {}
     const assignedParts = ((storedDay.assignments || {})[jitsiEntryName] || {}).parts || {}
     const calls = proposedCalls(lines, stretches, { from: midnight, until: dayEnd })
       .filter(call => !focusOnly.has(call.identity))
       .map(call => {
-        const editedTimes = editedTimesPerCall[call.identity] || {}
-        const bookedFrom = editedTimes.start ? timeOnDate(date, editedTimes.start) : call.from
+        const { start: editedStart = null, end: editedEnd = null } = editedTimesPerCall[call.identity] || {}
+        const bookedFrom = editedStart !== null ? timeOnDate(date, editedStart) : call.from
         // An end typed ahead books nothing that has not happened yet.
-        const bookedUntil = Math.min(editedTimes.end ? timeOnDate(date, editedTimes.end) : call.until, dayEnd)
+        const bookedUntil = Math.min(editedEnd !== null ? timeOnDate(date, editedEnd) : call.until, dayEnd)
         return {
           ...call,
           bookedFrom,
           // A hand-edited file could still invert a call, and an inverted one would book its span twice.
           bookedUntil: Math.max(bookedFrom, bookedUntil),
-          edited: Boolean(editedTimes.start || editedTimes.end),
+          edited: editedStart !== null || editedEnd !== null,
           // The call's own choice holds even when its room is too short to list in the usage list.
-          task: assignedParts[call.name] ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
+          task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
         }
       })
-    const away = awaySpells(lines, dayEnd, ['lock', 'suspend'])
     const claimed = []
     const callSegments = []
     const secondsPerCall = new Map()
     for (const call of [...calls].sort((first, second) => second.bookedFrom - first.bookedFrom)) {
-      const segments = workingIntervals(call.bookedFrom, call.bookedUntil, [...claimed, ...away])
+      const segments = workingIntervals(call.bookedFrom, call.bookedUntil, [...claimed, ...lockedOrSuspended])
       claimed.push({ from: call.bookedFrom, until: call.bookedUntil })
       secondsPerCall.set(call.identity, intervalsSeconds(segments))
       callSegments.push(...segments.map(segment => ({ ...segment, task: call.task })))
@@ -489,6 +479,21 @@ function setOrClear (choices, name, task) {
   }
 }
 
+function storedDayOf (stored, date) {
+  return stored.days[date] || (stored.days[date] = {})
+}
+
+function emptyAssignment () {
+  return { task: null, chats: {}, parts: {} }
+}
+
+// An emptied map is dropped, so the file holds no empty leftovers.
+function setOrClearInDay (day, mapName, name, value) {
+  const values = day[mapName] || (day[mapName] = {})
+  setOrClear(values, name, value)
+  if (Object.keys(values).length === 0) delete day[mapName]
+}
+
 function childWithTask ({ name, seconds }, choices, choiceKey) {
   return { name, seconds, duration: durationText(seconds), task: choices[choiceKey] ?? null }
 }
@@ -522,20 +527,6 @@ function dayTotalOf (working, startTime, endTime, notWorkSeconds) {
     bookedQuarters: quarters,
     bookedHours: hoursOf(quarters)
   }
-}
-
-// Intervals that overlap or touch joined into one, in time order.
-function mergedIntervals (intervals) {
-  const merged = []
-  for (const { from, until } of [...intervals].sort((first, second) => first.from - second.from)) {
-    const previous = merged[merged.length - 1]
-    if (previous && from <= previous.until) {
-      previous.until = Math.max(previous.until, until)
-    } else {
-      merged.push({ from, until })
-    }
-  }
-  return merged
 }
 
 function intervalsSeconds (intervals) {

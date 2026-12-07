@@ -202,6 +202,16 @@ describe('the task-hours day result', () => {
     ])
   })
 
+  it('reopens a done task, keeping its ID, when its description is typed again', async () => {
+    await writeFocusLog([event('08:00:00', 'lock')])
+    const module = taskHours()
+    const finished = module.createTask('Finished task')
+    module.markTaskDone(finished.id)
+
+    expect(module.createTask('  Finished task ')).toEqual({ id: finished.id, description: 'Finished task', done: false })
+    expect(module.dayResult().tasks).toMatchObject([{ id: finished.id, description: 'Finished task', done: false }])
+  })
+
   it('reads back the same tasks and choices from the file, written whole through a temporary file', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
@@ -670,6 +680,22 @@ describe('the task-hours calls', () => {
     expect(focusSecondsPerTask(module.dayResult())).toEqual({ Meetings: 1200, Tooling: 4200 })
   })
 
+  it('books a call to the task picked for its room whatever the case the room was picked in', async () => {
+    await writeFocusLog([
+      // The room's lowercase address while its page loads, then its title.
+      jitsi('09:00:00', 1, 'brainstorm', (clock, windowId, appId) => focus(clock, windowId, appId, 'jitsi.example.com/brainstorm - Brave')),
+      jitsi('09:01:00', 1, 'Brainstorm', retitle),
+      vsCode('10:00:00'),
+      event('10:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    const design = module.createTask('Design')
+    module.assign({ date, entry: jitsiEntry, part: 'brainstorm', task: design.id })
+
+    expect(module.dayResult().calls).toMatchObject([{ name: 'Brainstorm', task: design.id }])
+  })
+
   it('stores edited call times for the day and books the call by them, until the edit is cleared', async () => {
     await callDay('Brainstorm')
     const writer = taskHoursWithFocusOnly([])
@@ -835,6 +861,17 @@ describe('the task-hours result for an earlier day', () => {
     const result = module.dayResult({ date: earlierDate })
     expect(result.dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
     expect(bookedHoursPerTask(result)).toEqual({ Tooling: 0 })
+  })
+
+  it('says a day without window data has none, asking whether the extension runs, and says nothing on a day with data', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+
+    expect(module.dayResult({ date: earlierDate }).usageWarning).toBe('No window data on this day. Is the focus-log extension running?')
+    vi.setSystemTime(new Date('2026-10-20T07:00:00.000+02:00'))
+    expect(module.dayResult().usageWarning).toBe('No window data today. Is the focus-log extension running?')
+    vi.setSystemTime(new Date('2026-10-20T12:00:00.000+02:00'))
+    expect(module.dayResult().usageWarning).toBe(null)
   })
 
   it('names the days before and after, with none after today, and refuses a day after today', async () => {
