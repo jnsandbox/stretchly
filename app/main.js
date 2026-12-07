@@ -1072,6 +1072,20 @@ function startBreak ({ startedEarly = false } = {}) {
       }
 
       log.info(`Stretchly: showing window ${localDisplayId + 1} of ${displayManager.getDisplayCount()}`)
+      // GNOME on X11 has placed these focusable windows on the first screen whatever x and y
+      // they were created with; moving each once the window manager has placed it keeps it on
+      // its own display.
+      if (process.platform === 'linux' && !showBreaksAsRegularWindows && windowOptions.x !== undefined) {
+        const intendedBounds = { x: windowOptions.x, y: windowOptions.y, width: windowOptions.width, height: windowOptions.height }
+        setTimeout(() => {
+          if (!breakWinLocal) return
+          const shownBounds = breakWinLocal.getBounds()
+          if (shownBounds.x !== intendedBounds.x || shownBounds.y !== intendedBounds.y) {
+            log.info(`Stretchly: window ${localDisplayId + 1} was placed at ${shownBounds.x},${shownBounds.y}, moving it to ${intendedBounds.x},${intendedBounds.y}`)
+          }
+          breakWinLocal.setBounds(intendedBounds)
+        }, 250)
+      }
       if (process.platform === 'darwin') {
         if (showBreaksAsRegularWindows) {
           breakWinLocal.setFullScreen(settings.get('fullscreen'))

@@ -439,7 +439,8 @@ function staleWarning (lastLineTime, midnight, lastBreakEnded) {
 }
 
 // Returns today's active time and listed entries, or a warning when the log is missing
-// or stale. lastBreakEnded is when the last real break or this run started, or null.
+// or stale. lastBreakEnded is when the last real break since work started ended, else when
+// work (or, without a work start, this run) started, or null.
 export function todaysFocusUsage ({ focusLogPath = defaultFocusLogPath, midnight, lastBreakEnded }) {
   const { lines, lastLineTime } = readFocusLogSince(focusLogPath, midnight)
   const warning = staleWarning(lastLineTime, midnight, lastBreakEnded)
