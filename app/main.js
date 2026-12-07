@@ -33,6 +33,7 @@ import DisplayManager from './utils/displayManager.js'
 import BreakLog from './utils/breakLog.js'
 import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
+import TaskHours from './utils/taskHours.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -75,6 +76,7 @@ nativeTheme.on('updated', function theThemeHasChanged () {
 let microbreakIdeas
 let breakPlanner
 let breakLog = null
+let taskHours = null
 let appIcon = null
 let autostartManager = null
 let displayManager = null
@@ -86,6 +88,7 @@ let welcomeWin = null
 let contributorPreferencesWin = null
 let syncPreferencesWin = null
 let myStretchlyWin = null
+let tasksAndTimeWin = null
 let settings
 let awayBreaks = null
 let nextIdea = null
@@ -352,6 +355,9 @@ async function initialize (isAppStart = true) {
   if (!breakLog) {
     breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
     breakLog.recordStart()
+  }
+  if (!taskHours) {
+    taskHours = new TaskHours({ filePath: join(app.getPath('userData'), 'task-hours.json') })
   }
   if (!breakPlanner) {
     breakPlanner = new BreaksPlanner(settings)
@@ -1324,6 +1330,39 @@ function createPreferencesWindow () {
   })
 }
 
+function createTasksAndTimeWindow () {
+  if (tasksAndTimeWin) {
+    tasksAndTimeWin.show()
+    return
+  }
+  const modalPath = 'file://' + join(__dirname, '/tasks-time.html')
+  const maxHeight = screen
+    .getDisplayNearestPoint(screen.getCursorScreenPoint())
+    .workAreaSize.height * 0.9
+  tasksAndTimeWin = new BrowserWindow({
+    autoHideMenuBar: true,
+    show: false,
+    icon: windowIconPath(),
+    width: 760,
+    height: Math.min(720, Math.round(maxHeight)),
+    x: displayManager.getDisplayX(-1, 760),
+    y: displayManager.getDisplayY(-1, 720),
+    backgroundColor: '#EDEDED',
+    webPreferences: {
+      preload: join(__dirname, './tasks-time-preload.mjs'),
+      sandbox: false
+    }
+  })
+  tasksAndTimeWin.webContents.loadURL(modalPath)
+  tasksAndTimeWin.once('ready-to-show', () => {
+    tasksAndTimeWin.center()
+    tasksAndTimeWin.show()
+  })
+  tasksAndTimeWin.once('closed', () => {
+    tasksAndTimeWin = null
+  })
+}
+
 function updateTray () {
   if (process.platform === 'darwin') {
     if (app.dock.isVisible) {
@@ -1449,6 +1488,11 @@ function getTrayMenuTemplate () {
 
   trayMenu.push({
     type: 'separator'
+  }, {
+    label: i18next.t('main.tasksAndTime'),
+    click: function () {
+      createTasksAndTimeWindow()
+    }
   }, {
     label: i18next.t('main.preferences'),
     click: function () {
@@ -1644,6 +1688,14 @@ ipcMain.handle('show-debug', (event) => {
     imagesFolder
   ]
 })
+
+ipcMain.handle('task-hours-day-result', () => taskHours.dayResult())
+
+ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
+
+ipcMain.handle('task-hours-create-task', (event, description) => taskHours.createTask(description))
+
+ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTaskDone(taskId))
 
 ipcMain.on('open-preferences', function (event) {
   createPreferencesWindow()

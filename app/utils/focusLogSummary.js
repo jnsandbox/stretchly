@@ -5,9 +5,9 @@ import log from 'electron-log/main.js'
 import { lineTime, padded, parsedLogLine } from './logLines.js'
 
 // VS Code reports either app ID, depending on how it was installed.
-const vsCodeAppIds = new Set(['code.desktop', 'com.microsoft.VSCode.desktop'])
-const sshLabelPrefix = 'SSH: '
-const devContainerLabelPrefix = 'Dev Container: '
+export const vsCodeAppIds = new Set(['code.desktop', 'com.microsoft.VSCode.desktop'])
+export const sshLabelPrefix = 'SSH: '
+export const devContainerLabelPrefix = 'Dev Container: '
 const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
 const sitePartSeconds = 5 * 60
@@ -36,6 +36,8 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+// The line that sums every entry too short or too far down to be listed.
+export const otherEntryName = 'Other'
 // Also the time a Brave page outside the known sites needs to be an entry of its own.
 const listedEntrySeconds = 10 * 60
 
@@ -43,14 +45,14 @@ const newlineByte = 0x0a
 const extensionQuestion = 'Is the focus-log extension running?'
 
 // The extension's default log, in the user's home folder.
-const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
+export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
 
 const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
 const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
 // `since`: that line says which window had focus overnight.
-function readFocusLogSince (focusLogPath, since) {
+export function readFocusLogSince (focusLogPath, since) {
   const missing = { lines: [], lastLineTime: null }
   if (!existsSync(focusLogPath)) return missing
   try {
@@ -100,19 +102,17 @@ function readExistingFocusLogSince (focusLogPath, since) {
   }
 }
 
-// Lines before `from` only set the state: a stretch that starts before midnight counts
-// for the day before, even the part of it after midnight.
-function activeSecondsPerWindow (lines, { from, until }) {
-  const secondsPerWindow = new Map()
+// Returns the stretches of focus in time order, each with its window, app, title and
+// seconds. Lines before `from` only set the state: a stretch that starts before midnight
+// counts for the day before, even the part of it after midnight.
+export function focusStretches (lines, { from, until }) {
+  const stretches = []
   const openAway = new Set()
   let focused = null
   let previousTime = null
   const addStretch = (endTime) => {
     if (previousTime === null || previousTime < from || focused === null || openAway.size > 0) return
-    const key = JSON.stringify([focused.appId, focused.title])
-    const focusedWindow = secondsPerWindow.get(key) || { appId: focused.appId, title: focused.title, seconds: 0 }
-    focusedWindow.seconds += (endTime - previousTime) / 1000
-    secondsPerWindow.set(key, focusedWindow)
+    stretches.push({ windowId: focused.windowId, appId: focused.appId, title: focused.title, seconds: (endTime - previousTime) / 1000 })
   }
   for (const line of lines) {
     const time = lineTime(line)
@@ -133,6 +133,17 @@ function activeSecondsPerWindow (lines, { from, until }) {
     }
   }
   addStretch(until)
+  return stretches
+}
+
+function activeSecondsPerWindow (lines, period) {
+  const secondsPerWindow = new Map()
+  for (const { appId, title, seconds } of focusStretches(lines, period)) {
+    const key = JSON.stringify([appId, title])
+    const focusedWindow = secondsPerWindow.get(key) || { appId, title, seconds: 0 }
+    focusedWindow.seconds += seconds
+    secondsPerWindow.set(key, focusedWindow)
+  }
   return [...secondsPerWindow.values()]
 }
 
@@ -159,7 +170,7 @@ function appName (appId, desktopNames) {
 // Names the workspace a VS Code window title belongs to. The user's window.title setting
 // puts the remote label and the folder first. A dev container is named by its container
 // and folder, and by the folder alone while it connects or when the two names match.
-function vsCodeWorkspace (title) {
+export function vsCodeWorkspace (title) {
   if (!title || title === 'Visual Studio Code') return unattributed
   if (title.startsWith('dev-container+')) {
     // While a container connects, the title is the raw remote authority: hex-encoded JSON naming the host folder.
@@ -216,7 +227,7 @@ function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
 }
 
-function entryName (focusedWindow, desktopNames) {
+export function entryName (focusedWindow, desktopNames) {
   const { appId, title } = focusedWindow
   if (vsCodeAppIds.has(appId)) return `VS Code · ${vsCodeWorkspace(title)}`
   if (appId === braveAppId) {
@@ -280,17 +291,21 @@ function withDuration ({ name, seconds, parts }) {
   return entry
 }
 
-// Returns the entries the break window lists: the top 15 of 10 minutes or more, then the
-// rest as Other once it reaches a minute, since durations round down to whole minutes.
-function listedUsage (windows) {
+// Returns the entries the break window lists, in seconds: the top 15 of 10 minutes or more,
+// then the rest as Other once it reaches a minute, since durations round down to whole minutes.
+export function listedEntries (windows) {
   const ranked = rankedUsage(windows)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
   const restSeconds = ranked.filter(entry => !listed.includes(entry)).reduce((total, entry) => total + entry.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: 'Other', seconds: restSeconds })
-  return listed.map(withDuration)
+  if (restSeconds >= 60) listed.push({ name: otherEntryName, seconds: restSeconds })
+  return listed
 }
 
-function durationText (seconds) {
+function listedUsage (windows) {
+  return listedEntries(windows).map(withDuration)
+}
+
+export function durationText (seconds) {
   const minutes = Math.floor(seconds / 60)
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
