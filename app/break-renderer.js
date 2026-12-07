@@ -24,13 +24,13 @@ async function showTaskHours (usageElement, usage) {
     errorElement: document.querySelector('.break-task-hours-error'),
     draw: (result) => {
       document.querySelector('.break-task-hours').classList.remove('hidden')
-      drawStart(document.querySelector('.break-start'), result, actions)
+      drawStart(document.querySelector('.break-start'), result, actions, { typing: false })
       drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { editable: false })
       drawDayTotal(document.querySelector('.break-day-total'), result, { withParts: false })
       // A stale log keeps its warning in place of the list.
       if (usage && !usage.warning) {
         usageElement.classList.add('with-pickers')
-        drawUsage(usageElement, result, actions)
+        drawUsage(usageElement, result, actions, { typing: false })
       }
     }
   })
