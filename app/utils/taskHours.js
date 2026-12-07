@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock, focusStretches,
-  listedEntries, otherEntryName, readFocusLogSince, sshLabelPrefix, vsCodeAppIds
+  awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock,
+  focusStretches, listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix, vsCodeAppIds
 } from './focusLogSummary.js'
 import { padded } from './logLines.js'
 
@@ -11,11 +11,21 @@ export const notWork = 'not-work'
 const listedChatSeconds = 60
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
+const quarterHourSeconds = 15 * 60
+// Shorter away spells are breaks and thinking, which count as work.
+const leftOutProposalSeconds = 30 * 60
 
 function startOfToday () {
   const midnight = new Date(Date.now())
   midnight.setHours(0, 0, 0, 0)
   return midnight.getTime()
+}
+
+// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, in local time.
+function timeOnDate (date, clock) {
+  const [year, month, day] = date.split('-').map(Number)
+  const [hours, minutes] = clock.split(':').map(Number)
+  return new Date(year, month - 1, day, hours, minutes).getTime()
 }
 
 function dateKey (epochMilliseconds) {
@@ -41,19 +51,26 @@ function chatIdentity (chatTitle) {
   return chatTitle.replace(/…$/, '').slice(0, chatIdentityLength)
 }
 
-// Seconds per chat per VS Code entry. Time on any other tab counts toward the chat last
-// focused in the same window and workspace, and toward the workspace when there was none.
-function secondsPerChatPerEntry (stretches, desktopNames) {
-  const chatsPerEntry = new Map()
+// The chat title each stretch counts toward, or null outside VS Code. Time on any other
+// tab counts toward the chat last focused in the same window and workspace, and toward
+// the workspace when there was none.
+function chatPerStretch (stretches, entryNames) {
   const lastChatPerWindow = new Map()
-  for (const stretch of stretches) {
-    if (!vsCodeAppIds.has(stretch.appId)) continue
-    const entry = entryName(stretch, desktopNames)
-    const windowKey = JSON.stringify([stretch.windowId, entry])
+  return stretches.map((stretch, index) => {
+    if (!vsCodeAppIds.has(stretch.appId)) return null
+    const windowKey = JSON.stringify([stretch.windowId, entryNames[index]])
     const tab = vsCodeTab(stretch.title)
     if (tab !== null && isChat(tab)) lastChatPerWindow.set(windowKey, tab)
-    const chatTitle = tab !== null && isChat(tab) ? tab : lastChatPerWindow.get(windowKey)
-    if (chatTitle === undefined) continue
+    return lastChatPerWindow.get(windowKey) ?? null
+  })
+}
+
+function secondsPerChatPerEntry (stretches, entryNames, chatTitles) {
+  const chatsPerEntry = new Map()
+  stretches.forEach((stretch, index) => {
+    const chatTitle = chatTitles[index]
+    if (chatTitle === null) return
+    const entry = entryNames[index]
     if (!chatsPerEntry.has(entry)) chatsPerEntry.set(entry, new Map())
     const chats = chatsPerEntry.get(entry)
     const identity = chatIdentity(chatTitle)
@@ -61,8 +78,29 @@ function secondsPerChatPerEntry (stretches, desktopNames) {
     const chat = chats.get(identity) || { name: chatTitle, seconds: 0 }
     chat.seconds += stretch.seconds
     chats.set(identity, chat)
-  }
+  })
   return chatsPerEntry
+}
+
+// The task picked for the listed chat or site part a stretch belongs to, else for its
+// entry; null for time on the Other line.
+function taskOfStretch (stretch, entry, chatTitle) {
+  if (!entry || !('task' in entry)) return null
+  let child
+  if (entry.chats && chatTitle !== null) {
+    child = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
+  } else if (entry.parts) {
+    const part = sitePart(stretch)
+    // A site's parts too short to list are gathered on its rest line.
+    child = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
+  }
+  return child && child.task !== null ? child.task : entry.task
+}
+
+function secondsWithin (stretch, intervals) {
+  const stretchEnd = stretch.startTime + stretch.seconds * 1000
+  return intervals.reduce((total, { from, until }) =>
+    total + Math.max(0, Math.min(until, stretchEnd) - Math.max(from, stretch.startTime)) / 1000, 0)
 }
 
 export default class TaskHours {
@@ -123,20 +161,42 @@ export default class TaskHours {
     this.write(stored)
   }
 
-  // Stores the time of day the work started, typed as hours and minutes; empty text clears it.
+  // Stores the time of day the work started, typed as hours and minutes; empty text or
+  // null clears it.
   setStart ({ date, start }) {
+    this.setDayValue(date, 'start', typedTimeOfDay(start))
+  }
+
+  setEnd ({ date, end }) {
+    this.setDayValue(date, 'end', typedTimeOfDay(end))
+  }
+
+  // Replaces the proposed left-out stretches for the day with `[{ from, until }]`, typed
+  // like Start; null drops the edited list, so the proposal shows again.
+  setLeftOut ({ date, stretches }) {
+    const parsed = stretches === null
+      ? null
+      : stretches.map(({ from, until }) => ({ from: parsedTimeOfDay(from), until: parsedTimeOfDay(until) }))
+    for (const { from, until } of parsed || []) {
+      if (until <= from) throw new Error(`A left-out stretch must end after it starts, not ${from} to ${until}.`)
+    }
+    this.setDayValue(date, 'leftOut', parsed)
+  }
+
+  setDayValue (date, key, value) {
     const stored = this.read()
     const day = stored.days[date] || (stored.days[date] = {})
-    if (start === null || start.trim() === '') {
-      delete day.start
+    if (value === null) {
+      delete day[key]
     } else {
-      day.start = parsedTimeOfDay(start)
+      day[key] = value
     }
     this.write(stored)
   }
 
   // Today's entries with their chats and site parts, each with its focus seconds and the
-  // task picked for it, and each task's focus seconds.
+  // task picked for it; each task's focus seconds and booked hours; Start, End, the
+  // left-out stretches and the day total they make.
   dayResult () {
     const midnight = startOfToday()
     const date = dateKey(midnight)
@@ -146,7 +206,9 @@ export default class TaskHours {
     const { lines } = readFocusLogSince(this.focusLogPath, midnight)
     const stretches = focusStretches(lines, { from: midnight, until: Date.now() })
     const desktopNames = new Map()
-    const chatsPerEntry = secondsPerChatPerEntry(stretches, desktopNames)
+    const entryNames = stretches.map(stretch => entryName(stretch, desktopNames))
+    const chatTitles = chatPerStretch(stretches, entryNames)
+    const chatsPerEntry = secondsPerChatPerEntry(stretches, entryNames, chatTitles)
 
     const entries = listedEntries(stretches).map(({ name, seconds, parts }) => {
       const entry = { name, seconds, duration: durationText(seconds) }
@@ -161,27 +223,53 @@ export default class TaskHours {
       return entry
     })
 
-    const secondsPerTask = new Map()
-    for (const entry of entries) {
-      if (entry.name === otherEntryName) continue
-      const children = [...(entry.chats || []), ...(entry.parts || [])]
-      let entryOwnSeconds = entry.seconds
-      for (const child of children) {
-        entryOwnSeconds -= child.seconds
-        addSeconds(secondsPerTask, child.task === null ? entry.task : child.task, child.seconds)
-      }
-      addSeconds(secondsPerTask, entry.task, entryOwnSeconds)
-    }
-
-    const tasks = stored.tasks
-      .filter(task => !task.done || secondsPerTask.has(task.id))
-      .map(task => {
-        const seconds = secondsPerTask.get(task.id) || 0
-        return { ...task, seconds, duration: durationText(seconds) }
+    const start = storedDay.start ?? null
+    const end = storedDay.end ?? null
+    const startTime = start === null ? null : timeOnDate(date, start)
+    const endTime = end === null ? null : timeOnDate(date, end)
+    // A day without both, or with End before Start, books nothing.
+    const complete = startTime !== null && endTime !== null && endTime > startTime
+    const leftOutIntervals = storedDay.leftOut
+      ? storedDay.leftOut.map(({ from, until }) => ({ from: timeOnDate(date, from), until: timeOnDate(date, until) }))
+      : complete ? proposedLeftOut(awaySpells(lines, Date.now()), startTime, endTime) : []
+    const leftOut = {
+      edited: Boolean(storedDay.leftOut),
+      stretches: leftOutIntervals.map(({ from, until }) => {
+        const seconds = (until - from) / 1000
+        return { from: clockText(from), until: clockText(until), seconds, duration: durationText(seconds) }
       })
+    }
+    const working = complete ? workingIntervals(startTime, endTime, leftOutIntervals) : []
+
+    // Focus time is the whole day's; the working time is split by focus within it, so
+    // evening use of a task's windows never shifts the split.
+    const secondsPerTask = new Map()
+    const workingSecondsPerTask = new Map()
+    const entryByName = new Map(entries.map(entry => [entry.name, entry]))
+    stretches.forEach((stretch, index) => {
+      const task = taskOfStretch(stretch, entryByName.get(entryNames[index]), chatTitles[index])
+      addSeconds(secondsPerTask, task, stretch.seconds)
+      addSeconds(workingSecondsPerTask, task, secondsWithin(stretch, working))
+    })
+
+    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id))
+    const shares = listedTasks.map(task => workingSecondsPerTask.get(task.id) || 0)
+    const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal()
+    // With no task to split it over, the day total would vanish from the tasks unnoticed.
+    dayTotal.bookedToNoTask = dayTotal.bookedQuarters > 0 && shares.every(share => share === 0)
+    const quartersPerTask = bookedQuarters(dayTotal.bookedQuarters, shares)
+    const tasks = listedTasks.map((task, index) => {
+      const seconds = secondsPerTask.get(task.id) || 0
+      return { ...task, seconds, duration: durationText(seconds), bookedHours: quartersPerTask[index] / 4 }
+    })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
-    return { date, start: storedDay.start ?? null, firstInput: firstInputClock(lines, midnight), entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    const firstInput = firstInputClock(lines, midnight)
+    return { date, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
+}
+
+function typedTimeOfDay (typed) {
+  return typed === null || typed.trim() === '' ? null : parsedTimeOfDay(typed)
 }
 
 function parsedTimeOfDay (typed) {
@@ -207,4 +295,69 @@ function childWithTask ({ name, seconds }, choices, choiceKey) {
 function addSeconds (secondsPerTask, task, seconds) {
   if (task === null || seconds <= 0) return
   secondsPerTask.set(task, (secondsPerTask.get(task) || 0) + seconds)
+}
+
+function incompleteDayTotal () {
+  return { incomplete: true, ...withDurations({ spanSeconds: 0, leftOutSeconds: 0, notWorkSeconds: 0, workSeconds: 0 }), bookedQuarters: 0, bookedHours: 0 }
+}
+
+// Adds `spanDuration` beside `spanSeconds` and so on, as the windows show them.
+function withDurations (secondsByName) {
+  const named = { ...secondsByName }
+  for (const [name, seconds] of Object.entries(secondsByName)) named[name.replace(/Seconds$/, 'Duration')] = durationText(seconds)
+  return named
+}
+
+// The working time is Start to End less the left-out stretches and less the Not work time
+// in what remains, rounded to whole quarter hours.
+function dayTotalOf (working, startTime, endTime, notWorkSeconds) {
+  const spanSeconds = (endTime - startTime) / 1000
+  const workingSeconds = intervalsSeconds(working)
+  const workSeconds = Math.max(0, workingSeconds - notWorkSeconds)
+  const quarters = Math.round(workSeconds / quarterHourSeconds)
+  return {
+    incomplete: false,
+    ...withDurations({ spanSeconds, leftOutSeconds: spanSeconds - workingSeconds, notWorkSeconds, workSeconds }),
+    bookedQuarters: quarters,
+    bookedHours: quarters / 4
+  }
+}
+
+function intervalsSeconds (intervals) {
+  return intervals.reduce((total, { from, until }) => total + (until - from) / 1000, 0)
+}
+
+// Start to End with the left-out stretches cut out, in time order; overlapping stretches
+// are cut out once.
+function workingIntervals (startTime, endTime, leftOutIntervals) {
+  const working = []
+  let cursor = startTime
+  for (const { from, until } of [...leftOutIntervals].sort((first, second) => first.from - second.from)) {
+    if (from > cursor) working.push({ from: cursor, until: Math.min(from, endTime) })
+    cursor = Math.max(cursor, until)
+    if (cursor >= endTime) break
+  }
+  if (cursor < endTime) working.push({ from: cursor, until: endTime })
+  return working.filter(({ from, until }) => until > from)
+}
+
+// Away spells cut to Start and End that still run 30 minutes or more.
+function proposedLeftOut (spells, startTime, endTime) {
+  return spells
+    .map(({ from, until }) => ({ from: Math.max(from, startTime), until: Math.min(until, endTime) }))
+    .filter(({ from, until }) => (until - from) / 1000 >= leftOutProposalSeconds)
+}
+
+// Splits whole quarters over the shares: each share gets its whole quarters, and the
+// quarters left go to the largest remainders, so the parts always add up to the total.
+function bookedQuarters (totalQuarters, shares) {
+  const shareTotal = shares.reduce((total, share) => total + share, 0)
+  if (shareTotal === 0) return shares.map(() => 0)
+  const exact = shares.map(share => totalQuarters * share / shareTotal)
+  const quarters = exact.map(Math.floor)
+  const remaining = totalQuarters - quarters.reduce((total, quarter) => total + quarter, 0)
+  const byRemainder = exact.map((value, index) => index)
+    .sort((first, second) => (exact[second] - quarters[second]) - (exact[first] - quarters[first]))
+  for (const index of byRemainder.slice(0, remaining)) quarters[index] += 1
+  return quarters
 }

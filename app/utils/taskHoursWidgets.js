@@ -51,22 +51,41 @@ function cell (text, ...classNames) {
 
 // Start is only ever what was typed; the log's first input stays a hint beside it.
 export function drawStart (container, result, actions) {
+  const hint = result.firstInput === null ? null : `first input ${result.firstInput}`
+  drawTimeOfDay(container, actions, {
+    label: 'Start',
+    value: result.start,
+    hint,
+    store: (typed) => window.taskHours.setStart({ date: result.date, start: typed })
+  })
+}
+
+export function drawEnd (container, result, actions) {
+  drawTimeOfDay(container, actions, {
+    label: 'End',
+    value: result.end,
+    hint: null,
+    store: (typed) => window.taskHours.setEnd({ date: result.date, end: typed })
+  })
+}
+
+function drawTimeOfDay (container, actions, { label, value, hint, store }) {
   container.replaceChildren()
   const field = document.createElement('input')
   field.type = 'text'
   field.placeholder = 'hh:mm'
-  field.value = result.start ?? ''
+  field.value = value ?? ''
   // Redrawing removes the field, which blurs it, so the field is done after its first save or Escape.
   let finished = false
   const save = () => {
-    if (finished || field.value.trim() === (result.start ?? '')) return
+    if (finished || field.value.trim() === (value ?? '')) return
     finished = true
-    actions.change(() => window.taskHours.setStart({ date: result.date, start: field.value }))
+    actions.change(() => store(field.value))
   }
   // A break window is destroyed without unloading its page, so a complete time is stored as
   // it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
   field.oninput = () => {
-    if (completeTime.test(field.value)) window.taskHours.setStart({ date: result.date, start: field.value }).catch(() => {})
+    if (completeTime.test(field.value)) store(field.value).catch(() => {})
   }
   field.onkeydown = (event) => {
     if (event.key === 'Enter') save()
@@ -76,8 +95,12 @@ export function drawStart (container, result, actions) {
     }
   }
   field.onblur = save
-  container.append(cell('Start', 'label'), field)
-  if (result.firstInput !== null) container.append(cell(`first input ${result.firstInput}`, 'hint'))
+  container.append(cell(label, 'label'), field)
+  if (hint !== null) container.append(cell(hint, 'hint'))
+}
+
+function bookedText (hours) {
+  return `${hours.toFixed(2)} h`
 }
 
 export function drawTaskTotals (totals, { tasks, notWorkDuration, notWorkSeconds }, actions, { canMarkDone }) {
@@ -86,8 +109,9 @@ export function drawTaskTotals (totals, { tasks, notWorkDuration, notWorkSeconds
     totals.append(cell('No tasks yet. Type one into a task picker below.', 'empty'))
     return
   }
+  totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'), cell('', 'heading'))
   for (const task of tasks) {
-    totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'))
+    totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(bookedText(task.bookedHours), 'duration'))
     if (task.done) {
       totals.append(cell('done', 'done'))
     } else if (canMarkDone) {
@@ -99,7 +123,28 @@ export function drawTaskTotals (totals, { tasks, notWorkDuration, notWorkSeconds
       totals.append(cell('', 'done'))
     }
   }
-  if (notWorkSeconds > 0) totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'done'))
+  if (notWorkSeconds > 0) totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'), cell('', 'done'))
+}
+
+// The booked day total, with the parts it is made of where `withParts` is set.
+export function drawDayTotal (container, { dayTotal }, { withParts }) {
+  container.replaceChildren()
+  if (dayTotal.incomplete) {
+    container.append(cell('Books nothing until Start and End are set, with End after Start. End is typed in Tasks and time.', 'empty', 'incomplete'))
+    return
+  }
+  if (withParts) {
+    container.append(
+      cell('Start to End', 'name'), cell(dayTotal.spanDuration, 'duration'),
+      cell('Left out', 'name'), cell(`− ${dayTotal.leftOutDuration}`, 'duration'),
+      cell('Not work', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
+      cell('Working time', 'name', 'sum'), cell(dayTotal.workDuration, 'duration', 'sum')
+    )
+  }
+  container.append(cell('Booked, to the nearest quarter hour', 'name', 'sum'), cell(bookedText(dayTotal.bookedHours), 'duration', 'sum'))
+  if (dayTotal.bookedToNoTask) {
+    container.append(cell('Not booked to any task: no task picked for an entry had focus between Start and End.', 'empty', 'incomplete'))
+  }
 }
 
 export function drawUsage (usage, result, actions) {

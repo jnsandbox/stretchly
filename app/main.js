@@ -1704,6 +1704,10 @@ ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTas
 
 ipcMain.handle('task-hours-set-start', (event, choice) => taskHours.setStart(choice))
 
+ipcMain.handle('task-hours-set-end', (event, choice) => taskHours.setEnd(choice))
+
+ipcMain.handle('task-hours-set-left-out', (event, choice) => taskHours.setLeftOut(choice))
+
 ipcMain.on('open-preferences', function (event) {
   createPreferencesWindow()
 })

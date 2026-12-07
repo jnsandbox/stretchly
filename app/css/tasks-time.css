@@ -18,13 +18,19 @@
   color: #D0021B;
 }
 
-#start {
+#start,
+#end {
   align-items: center;
   column-gap: 12px;
   display: flex;
 }
 
-#start input[type="text"] {
+#end {
+  margin-top: 6px;
+}
+
+#start input[type="text"],
+#end input[type="text"] {
   width: 80px;
 }
 
@@ -33,7 +39,9 @@
 }
 
 #task-totals,
-#usage {
+#usage,
+#day-total,
+#left-out {
   align-items: center;
   column-gap: 16px;
   display: grid;
@@ -41,8 +49,24 @@
   row-gap: 6px;
 }
 
+#task-totals {
+  grid-template-columns: minmax(0, 1fr) auto auto 200px;
+}
+
+#day-total {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+#left-out {
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  justify-items: start;
+}
+
 #task-totals > .empty,
-#usage > .empty {
+#usage > .empty,
+#day-total > .empty,
+#left-out > .empty,
+#left-out > .actions {
   grid-column: 1 / -1;
   opacity: 0.75;
 }
@@ -77,4 +101,23 @@
   box-sizing: border-box;
   font-size: 13px;
   width: 100%;
+}
+
+.tasks-time .heading,
+.tasks-time .note {
+  opacity: 0.75;
+}
+
+.tasks-time .sum {
+  font-weight: bold;
+}
+
+.tasks-time .incomplete {
+  color: #D0021B;
+}
+
+#left-out > .actions {
+  align-items: center;
+  display: flex;
+  gap: 12px;
 }

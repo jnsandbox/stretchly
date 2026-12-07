@@ -1,7 +1,7 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
-import { drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
+import { drawDayTotal, drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
 // Window titles are shown as text, never as markup.
@@ -18,8 +18,9 @@ function showUsage (usageElement, usage) {
   }
 }
 
-// Start, the per-task focus times and a task picker beside every usage entry. When the
-// task-hours file cannot be read, the break still shows the plain usage list.
+// Start, the per-task focus times and booked hours, the day total, and a task picker
+// beside every usage entry. When the task-hours file cannot be read, the break still
+// shows the plain usage list.
 async function showTaskHours (usageElement, usage) {
   const actions = taskHoursActions({
     errorElement: document.querySelector('.break-task-hours-error'),
@@ -27,6 +28,7 @@ async function showTaskHours (usageElement, usage) {
       document.querySelector('.break-task-hours').classList.remove('hidden')
       drawStart(document.querySelector('.break-start'), result, actions)
       drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { canMarkDone: false })
+      drawDayTotal(document.querySelector('.break-day-total'), result, { withParts: false })
       // A stale log keeps its warning in place of the list.
       if (usage && !usage.warning) {
         usageElement.classList.add('with-pickers')
