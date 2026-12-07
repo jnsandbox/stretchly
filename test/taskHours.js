@@ -641,6 +641,17 @@ describe('the task-hours result for an earlier day', () => {
     expect(module.dayResult()).toMatchObject({ date: '2026-10-20', isToday: true, start: null, end: null })
   })
 
+  it('ends focus still open at the end of the day at midnight', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('22:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', focus('08:00:00', 2, 'firefox.desktop', 'Docs'))
+    ])
+    const module = taskHours()
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+
+    expect(focusSecondsPerTask(module.dayResult({ date: earlierDate }))).toEqual({ Tooling: 7200 })
+  })
+
   it('ends an away spell still open at the end of the day at midnight', async () => {
     await writeFocusLog([
       onDate(earlierDate, focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
