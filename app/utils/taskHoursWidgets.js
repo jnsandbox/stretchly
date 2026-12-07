@@ -7,25 +7,42 @@ const newTaskChoice = 'new-task'
 
 // Workspaces whose chats are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
-// A typed time of day complete enough to store; the task-hours module still checks its hours and minutes.
-const completeTime = /^\s*\d{1,2}[:.]\d{2}\s*$/
+// A typed time of day that typing more cannot change, so it is stored as it is typed; shorter
+// forms such as `8` or `830` wait for Enter or leaving the field. The module checks hours and minutes.
+const completeTime = /^\s*(\d{1,2}[:.]\d{2}|\d{4})\s*$/
+// How long the confirmation of a write stays up.
+const savedShownMilliseconds = 2000
 
 // `redraw` says whether it could load a day result, so a window can fall back without one.
-export function taskHoursActions ({ errorElement, draw, shownDate = () => null }) {
+// A window with a `savedElement` shows there that each change was written, or that it was not.
+export function taskHoursActions ({ errorElement, savedElement = null, draw, shownDate = () => null }) {
   const showError = (error) => {
     errorElement.textContent = `Could not save or load task hours: ${error.message}`
     errorElement.classList.remove('hidden')
+  }
+  let hideSavedTimeout = null
+  const showSaved = (saved) => {
+    if (savedElement === null) return
+    clearTimeout(hideSavedTimeout)
+    savedElement.textContent = saved ? 'Saved' : 'Not saved'
+    savedElement.classList.toggle('failed', !saved)
+    savedElement.classList.add('shown')
+    // A failed write stays on show until a later one succeeds.
+    if (saved) hideSavedTimeout = setTimeout(() => savedElement.classList.remove('shown'), savedShownMilliseconds)
   }
   const actions = {
     change: async (action) => {
       try {
         await action()
         errorElement.classList.add('hidden')
+        showSaved(true)
       } catch (error) {
         showError(error)
+        showSaved(false)
       }
       await actions.redraw()
     },
+    confirmSaved: () => showSaved(true),
     redraw: async () => {
       let result
       try {
@@ -84,7 +101,7 @@ function drawTimeOfDay (container, actions, { label, value, hint, store }) {
   // A break window is destroyed without unloading its page, so a complete time is stored as
   // it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
   field.oninput = () => {
-    if (completeTime.test(field.value)) store(field.value).catch(() => {})
+    if (completeTime.test(field.value)) store(field.value).then(actions.confirmSaved, () => {})
   }
   field.onkeydown = (event) => {
     if (event.key === 'Enter') save()

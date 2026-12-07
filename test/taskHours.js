@@ -261,6 +261,34 @@ describe('the task-hours day result', () => {
     expect(taskHours().dayResult().start).toBeNull()
   })
 
+  it('takes Start and End typed as short forms and stores them as hh:mm', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    const storedStart = (typed) => {
+      module.setStart({ date, start: typed })
+      return module.dayResult().start
+    }
+    expect(storedStart('8')).toBe('08:00')
+    expect(storedStart('17')).toBe('17:00')
+    expect(storedStart('830')).toBe('08:30')
+    expect(storedStart('0830')).toBe('08:30')
+    expect(storedStart('8:30')).toBe('08:30')
+    expect(storedStart('8.30')).toBe('08:30')
+    expect(storedStart(' 1730 ')).toBe('17:30')
+    module.setEnd({ date, end: '1730' })
+    expect(module.dayResult().end).toBe('17:30')
+  })
+
+  it('refuses short forms that are not a time of day', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    for (const typed of ['24', '860', '2400', '12345', '8:3', '8h']) {
+      expect(() => module.setStart({ date, start: typed }), typed).toThrow('not a time of day')
+    }
+  })
+
   it('refuses a Start that is not a time of day and keeps the one stored', async () => {
     await writeFocusLog([])
     const module = taskHours()

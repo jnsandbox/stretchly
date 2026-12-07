@@ -102,6 +102,7 @@ function exposeStretchly () {
 function exposeTaskHours () {
   contextBridge.exposeInMainWorld('taskHours', {
     dayResult: (date) => ipcRenderer.invoke('task-hours-day-result', date),
+    filePath: () => ipcRenderer.invoke('task-hours-file-path'),
     assign: (choice) => ipcRenderer.invoke('task-hours-assign', choice),
     createTask: (description, date) => ipcRenderer.invoke('task-hours-create-task', description, date),
     markTaskDone: (taskId) => ipcRenderer.invoke('task-hours-mark-task-done', taskId),
