@@ -145,14 +145,14 @@ export default class TaskHours {
   }
 
   // Read on every request, so a second window or a hand edit is never overwritten with stale data.
-  read () {
+  #read () {
     if (!existsSync(this.filePath)) return { tasks: [], days: {} }
     return JSON.parse(readFileSync(this.filePath, 'utf8'))
   }
 
   // Written whole to a temporary file and renamed over the old one, so a crash leaves
   // either the old file or the new one, never half of one.
-  write (stored) {
+  #write (stored) {
     const temporaryPath = `${this.filePath}.tmp`
     writeFileSync(temporaryPath, JSON.stringify(stored, null, 2) + '\n')
     renameSync(temporaryPath, this.filePath)
@@ -161,7 +161,7 @@ export default class TaskHours {
   createTask (description) {
     const trimmed = description.trim()
     if (trimmed === '') throw new Error('A task needs a description.')
-    const stored = this.read()
+    const stored = this.#read()
     const sameDescription = stored.tasks.filter(task => task.description === trimmed)
     const open = sameDescription.find(task => !task.done)
     if (open) return open
@@ -169,25 +169,25 @@ export default class TaskHours {
     const done = sameDescription.at(-1)
     if (done) {
       done.done = false
-      this.write(stored)
+      this.#write(stored)
       return done
     }
     const task = { id: stored.tasks.reduce((highest, task) => Math.max(highest, task.id), 0) + 1, description: trimmed, done: false }
     stored.tasks.push(task)
-    this.write(stored)
+    this.#write(stored)
     return task
   }
 
   markTaskDone (taskId) {
-    const stored = this.read()
+    const stored = this.#read()
     storedTask(stored, taskId).done = true
-    this.write(stored)
+    this.#write(stored)
   }
 
   // Assigns an entry, or one of its chats or site parts, to a task ID or `notWork`; null
   // clears the choice, so a chat or part goes back to its entry's task.
   assign ({ date, entry, chat = null, part = null, task }) {
-    const stored = this.read()
+    const stored = this.#read()
     const day = storedDayOf(stored, date)
     const assignments = day.assignments || (day.assignments = {})
     const entryAssignment = assignments[entry] || (assignments[entry] = emptyAssignment())
@@ -199,17 +199,17 @@ export default class TaskHours {
     } else {
       entryAssignment.task = task
     }
-    this.write(stored)
+    this.#write(stored)
   }
 
   // Stores the time of day the work started, typed as hours and minutes; empty text or
   // null clears it.
   setStart ({ date, start }) {
-    this.setDayValue(date, 'start', typedTimeOfDay(start))
+    this.#setDayValue(date, 'start', typedTimeOfDay(start))
   }
 
   setEnd ({ date, end }) {
-    this.setDayValue(date, 'end', typedTimeOfDay(end))
+    this.#setDayValue(date, 'end', typedTimeOfDay(end))
   }
 
   // Replaces the proposed left-out stretches for the day with `[{ from, until }]`, typed
@@ -221,7 +221,7 @@ export default class TaskHours {
     for (const { from, until } of parsed || []) {
       if (until <= from) throw new Error(`A left-out stretch must end after it starts, not ${from} to ${until}.`)
     }
-    this.setDayValue(date, 'leftOut', parsed)
+    this.#setDayValue(date, 'leftOut', parsed)
   }
 
   // Stores a call's start and end for the day, typed like Start; null or empty text leaves
@@ -229,22 +229,22 @@ export default class TaskHours {
   setCallTimes ({ date, call, start, end }) {
     const editedTimes = { start: typedTimeOfDay(start), end: typedTimeOfDay(end) }
     if (editedTimes.start !== null || editedTimes.end !== null) {
-      const proposal = editedTimes.start === null || editedTimes.end === null ? this.proposedCall(date, call) : null
+      const proposal = editedTimes.start === null || editedTimes.end === null ? this.#proposedCall(date, call) : null
       const startTime = editedTimes.start === null ? proposal.from : timeOnDate(date, editedTimes.start)
       const endTime = editedTimes.end === null ? proposal.until : timeOnDate(date, editedTimes.end)
       if (endTime <= startTime) {
         throw new Error(`A call must end after it starts, not ${clockText(startTime)} to ${clockText(endTime)}.`)
       }
     }
-    const stored = this.read()
+    const stored = this.#read()
     const edited = editedTimes.start === null && editedTimes.end === null
       ? null
       : Object.fromEntries(Object.entries(editedTimes).filter(([, time]) => time !== null))
     setOrClearInDay(storedDayOf(stored, date), 'calls', callIdentity(call), edited)
-    this.write(stored)
+    this.#write(stored)
   }
 
-  proposedCall (date, room) {
+  #proposedCall (date, room) {
     const midnight = timeOnDate(date, '00:00')
     const dayEnd = Math.min(Date.now(), timeOnDate(date, '00:00', 1))
     const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
@@ -258,22 +258,22 @@ export default class TaskHours {
   // Fixes a task's booked hours for the day, typed as decimal hours and kept as whole
   // quarter hours; empty text or null clears it, so the task goes back to its share.
   setBookedHours ({ date, task, hours }) {
-    const stored = this.read()
+    const stored = this.#read()
     storedTask(stored, task)
     const quarters = typedQuarters(hours)
     setOrClearInDay(storedDayOf(stored, date), 'handSetQuartersPerTask', task, quarters)
-    this.write(stored)
+    this.#write(stored)
   }
 
-  setDayValue (date, key, value) {
-    const stored = this.read()
+  #setDayValue (date, key, value) {
+    const stored = this.#read()
     const day = storedDayOf(stored, date)
     if (value === null) {
       delete day[key]
     } else {
       day[key] = value
     }
-    this.write(stored)
+    this.#write(stored)
   }
 
   // A day's entries with their chats and site parts, each with its focus seconds and the
@@ -291,7 +291,7 @@ export default class TaskHours {
     const midnight = timeOnDate(date, '00:00')
     // An earlier day ends at the midnight that closes it: focus and away spells still open then stop there.
     const dayEnd = isToday ? now : timeOnDate(date, '00:00', 1)
-    const stored = this.read()
+    const stored = this.#read()
     const storedDay = stored.days[date] || {}
     const assignments = storedDay.assignments || {}
     const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
@@ -322,7 +322,7 @@ export default class TaskHours {
     const complete = startTime !== null && endTime !== null && endTime > startTime
     const entryByName = new Map(entries.map(entry => [entry.name, entry]))
     const lockedOrSuspended = awaySpells(lines, dayEnd, ['lock', 'suspend'])
-    const { calls, callIntervals, callSegments } = this.bookedCalls({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName, lockedOrSuspended })
+    const { calls, callIntervals, callSegments } = this.#bookedCalls({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName, lockedOrSuspended })
     // Idle time in a call is listening to it, so it is never proposed as left out.
     const awayFromWork = mergedIntervals([
       ...lockedOrSuspended,
@@ -392,23 +392,23 @@ export default class TaskHours {
 
   // A meeting listened to is booked in full, so idle time stays in a call and only a lock
   // or suspend comes off it. A second inside two calls goes to the later one only.
-  bookedCalls ({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName, lockedOrSuspended }) {
+  #bookedCalls ({ date, lines, stretches, midnight, dayEnd, storedDay, entryByName, lockedOrSuspended }) {
     const focusOnly = new Set(this.focusOnlyJitsiRooms().map(callIdentity))
     const editedTimesPerCall = storedDay.calls || {}
     const assignedParts = ((storedDay.assignments || {})[jitsiEntryName] || {}).parts || {}
     const calls = proposedCalls(lines, stretches, { from: midnight, until: dayEnd })
       .filter(call => !focusOnly.has(call.identity))
       .map(call => {
-        const editedTimes = editedTimesPerCall[call.identity] || {}
-        const bookedFrom = editedTimes.start ? timeOnDate(date, editedTimes.start) : call.from
+        const { start: editedStart = null, end: editedEnd = null } = editedTimesPerCall[call.identity] || {}
+        const bookedFrom = editedStart !== null ? timeOnDate(date, editedStart) : call.from
         // An end typed ahead books nothing that has not happened yet.
-        const bookedUntil = Math.min(editedTimes.end ? timeOnDate(date, editedTimes.end) : call.until, dayEnd)
+        const bookedUntil = Math.min(editedEnd !== null ? timeOnDate(date, editedEnd) : call.until, dayEnd)
         return {
           ...call,
           bookedFrom,
           // A hand-edited file could still invert a call, and an inverted one would book its span twice.
           bookedUntil: Math.max(bookedFrom, bookedUntil),
-          edited: Boolean(editedTimes.start || editedTimes.end),
+          edited: editedStart !== null || editedEnd !== null,
           // The call's own choice holds even when its room is too short to list in the usage list.
           task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
         }
