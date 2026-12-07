@@ -359,6 +359,7 @@ async function initialize (isAppStart = true) {
   if (!taskHours) {
     taskHours = new TaskHours({
       filePath: join(app.getPath('userData'), 'task-hours.json'),
+      backupFolder: join(app.getPath('home'), '.local', 'share', 'Stretchly', 'task-hours-backups'),
       focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
     })
   }

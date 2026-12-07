@@ -1,4 +1,6 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, entryName, extensionQuestion, firstInputClock, focusStretches,
   jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart, vsCodeAppIds,
@@ -135,8 +137,10 @@ function proposedCalls (lines, stretches, { from, until }) {
 export default class TaskHours {
   // `focusOnlyJitsiRooms` returns the rooms counted by focus like any other window, read on
   // every request so a changed setting applies at once.
-  constructor ({ filePath, focusLogPath = defaultFocusLogPath, focusOnlyJitsiRooms = () => [] }) {
+  // `backupFolder` receives a copy of the file once a day; none is made when it is null.
+  constructor ({ filePath, focusLogPath = defaultFocusLogPath, focusOnlyJitsiRooms = () => [], backupFolder = null }) {
     this.filePath = filePath
+    this.backupFolder = backupFolder
     this.focusLogPath = focusLogPath
     this.focusOnlyJitsiRooms = focusOnlyJitsiRooms
   }
@@ -163,9 +167,23 @@ export default class TaskHours {
   // Written whole to a temporary file and renamed over the old one, so a crash leaves
   // either the old file or the new one, never half of one.
   #write (stored) {
+    this.#backUpToday()
     const temporaryPath = `${this.filePath}.tmp`
     writeFileSync(temporaryPath, JSON.stringify(stored, null, 2) + '\n')
     renameSync(temporaryPath, this.filePath)
+  }
+
+  // The day's first copy is the one kept, so it holds the file as the day found it. A failed
+  // copy is logged and the write goes ahead, since losing today's edit is worse than a missed backup.
+  #backUpToday () {
+    if (this.backupFolder === null || !existsSync(this.filePath)) return
+    const backupPath = join(this.backupFolder, `task-hours-${dateKey(Date.now())}.json`)
+    try {
+      mkdirSync(this.backupFolder, { recursive: true })
+      copyFileSync(this.filePath, backupPath, constants.COPYFILE_EXCL)
+    } catch (error) {
+      if (error.code !== 'EEXIST') log.warn(`Stretchly: could not back up ${this.filePath} to ${backupPath}: ${error.message}`)
+    }
   }
 
   // A task is listed from `date` on, today when null, so a task made for a past day shows there.
