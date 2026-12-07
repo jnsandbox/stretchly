@@ -213,6 +213,10 @@ describe('today\'s usage from the focus log', () => {
       const time = new Date(Date.parse('2026-10-18T10:00:00.000+02:00') + halfMinute * 30000).toISOString()
       earlierDays.push(JSON.stringify({ time, event: 'title', window_id: 9, app_id: 'firefox.desktop', title: `Yesterday's page ${halfMinute}` }))
     }
+    // The last end of each kind of away spell, so the reader knows the state at midnight from here on.
+    for (const awayEnd of ['resume', 'unlock', 'idle_end']) {
+      earlierDays.push(JSON.stringify({ time: '2026-10-19T23:20:00.000+02:00', event: awayEnd }))
+    }
     earlierDays.push(JSON.stringify({ time: '2026-10-19T23:30:00.000+02:00', event: 'focus', window_id: 9, app_id: 'firefox.desktop', title: 'Late night' }))
     const today = [focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')]
     for (let step = 1; step < 1800; step++) {
@@ -241,5 +245,18 @@ describe('today\'s usage from the focus log', () => {
       event('08:30:10', 'lock')
     ])
     expect(usage()).toEqual({ activeTime: '30m', entries: [{ name: 'VS Code · drone_tools', duration: '30m' }] })
+  })
+
+  it('lists no entry for Stretchly\'s own windows and keeps their time in active time', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('08:30:00', 2, 'stretchly.desktop', 'Time to take a break!'),
+      focus('08:50:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      event('09:00:00', 'lock')
+    ])
+    expect(usage()).toEqual({
+      activeTime: '1h 0m',
+      entries: [{ name: 'Terminal', duration: '40m' }]
+    })
   })
 })

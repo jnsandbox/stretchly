@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  awayEndEvents, awayStartEvents, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
+  defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock, focusStretches,
   listedEntries, otherEntryName, readFocusLogSince, sshLabelPrefix, vsCodeAppIds
 } from './focusLogSummary.js'
-import { lineTime, padded } from './logLines.js'
+import { padded } from './logLines.js'
 
 // The choice that takes an entry's time off the working day.
 export const notWork = 'not-work'
@@ -63,21 +63,6 @@ function secondsPerChatPerEntry (stretches, desktopNames) {
     chats.set(identity, chat)
   }
   return chatsPerEntry
-}
-
-// The first line today with nobody away: lines while the screen is locked, idle or
-// suspended are windows retitling themselves, not the user.
-function firstInputTime (lines, midnight) {
-  const openAway = new Set()
-  for (const line of lines) {
-    if (awayStartEvents[line.event]) {
-      openAway.add(awayStartEvents[line.event])
-      continue
-    }
-    if (awayEndEvents[line.event]) openAway.delete(awayEndEvents[line.event])
-    if (openAway.size === 0 && lineTime(line) >= midnight) return clockText(lineTime(line))
-  }
-  return null
 }
 
 export default class TaskHours {
@@ -145,7 +130,7 @@ export default class TaskHours {
     if (start === null || start.trim() === '') {
       delete day.start
     } else {
-      day.start = clockTime(start)
+      day.start = parsedTimeOfDay(start)
     }
     this.write(stored)
   }
@@ -195,11 +180,11 @@ export default class TaskHours {
         return { ...task, seconds, duration: durationText(seconds) }
       })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
-    return { date, start: storedDay.start ?? null, firstInput: firstInputTime(lines, midnight), entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    return { date, start: storedDay.start ?? null, firstInput: firstInputClock(lines, midnight), entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
 }
 
-function clockTime (typed) {
+function parsedTimeOfDay (typed) {
   const match = /^(\d{1,2})[:.](\d{2})$/.exec(typed.trim())
   if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) {
     throw new Error(`"${typed}" is not a time of day; type it as hours and minutes, like 08:30.`)
