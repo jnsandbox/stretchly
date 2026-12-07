@@ -98,36 +98,24 @@ body.break-health-mode {
   padding-left: 30px;
 }
 
-.breaks > :nth-child(1) > .break-usage.with-choices {
-  grid-template-columns: auto auto auto;
+/* The window takes no input, so nothing can be scrolled to: the content keeps inside its
+   grid row, which centring would otherwise overflow at both ends, and the usage list gives
+   up its last lines when the rest leaves too little room. */
+.breaks > .break-content {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
 }
 
-.breaks > :nth-child(1) > .break-usage.with-choices > span {
-  text-align: left;
+.breaks > .break-content > * {
+  flex-shrink: 0;
 }
 
-.breaks > :nth-child(1) > .break-usage.with-choices > span.duration {
-  text-align: right;
-}
-
-.break-usage .choice {
-  opacity: 0.75;
-}
-
-.break-usage .hint {
-  font-size: 16px;
-  grid-column: 1 / -1;
-  margin-top: 10px;
-  opacity: 0.75;
-  text-align: center;
-}
-
-.break-usage .child {
-  opacity: 0.75;
-}
-
-.break-usage .name.child {
-  padding-left: 30px;
+.breaks > .break-content > .break-usage {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .break-task-hours {
