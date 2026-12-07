@@ -151,7 +151,7 @@ body.break-health-mode {
 .break-task-totals {
   column-gap: 40px;
   display: grid;
-  grid-template-columns: auto auto auto;
+  grid-template-columns: auto auto auto auto;
   justify-content: center;
   margin-top: 10px;
   text-align: left;
@@ -167,8 +167,32 @@ body.break-health-mode {
   text-align: center;
 }
 
-.break-task-totals .done {
+.break-task-totals .done,
+.break-task-totals .heading {
   opacity: 0.75;
+}
+
+.break-day-total {
+  column-gap: 40px;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  margin-top: 10px;
+  text-align: left;
+}
+
+.break-day-total .duration {
+  text-align: right;
+}
+
+.break-day-total .sum {
+  font-weight: bold;
+}
+
+.break-day-total .empty {
+  grid-column: 1 / -1;
+  opacity: 0.75;
+  text-align: center;
 }
 
 /* Typing a Start or a new task needs the text cursor and selection the rest of the break turns off. */
