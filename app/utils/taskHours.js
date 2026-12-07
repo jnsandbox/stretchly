@@ -308,13 +308,16 @@ export default class TaskHours {
   }
 
   // When work started today, in epoch milliseconds: the Start typed for today, else the
-  // log's first input today, else null.
+  // log's first input today, else null. A Start later than now cannot be when work started,
+  // so it is passed over like a missing one.
   workStartedAt () {
-    const today = dateKey(Date.now())
+    const now = Date.now()
+    const today = dateKey(now)
     const midnight = timeOnDate(today, '00:00')
     const start = (this.#read().days[today] || {}).start ?? null
-    const clock = start ?? firstInputClock(readFocusLogSince(this.focusLogPath, midnight, Date.now()).lines, midnight)
-    return clock === null ? null : timeOnDate(today, clock)
+    if (start !== null && timeOnDate(today, start) <= now) return timeOnDate(today, start)
+    const firstInput = firstInputClock(readFocusLogSince(this.focusLogPath, midnight, now).lines, midnight)
+    return firstInput === null ? null : timeOnDate(today, firstInput)
   }
 
   // Everything the windows show of a day: today when `date` is null, else the `YYYY-MM-DD` it names.

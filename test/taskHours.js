@@ -1024,6 +1024,13 @@ describe('when work started today', () => {
     module.setStart({ date: '2026-10-20', start: null })
     expect(module.workStartedAt()).toBe(null)
   })
+
+  it('is the log\'s first input today when the Start typed for today is later than now', async () => {
+    await writeFocusLog([focus('08:05:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.setStart({ date: '2026-10-20', start: '22:00' })
+    expect(module.workStartedAt()).toBe(new Date('2026-10-20T08:05:00.000+02:00').getTime())
+  })
 })
 
 describe('the daily backup of the task-hours file', () => {
