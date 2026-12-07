@@ -1012,7 +1012,9 @@ function startBreak ({ startedEarly = false } = {}) {
       ...getBlurredBackgroundWindowOptions(),
       backgroundColor: calculateBackgroundColor(settings.get('mainColor')),
       skipTaskbar: !showBreaksAsRegularWindows,
-      focusable: showBreaksAsRegularWindows,
+      // Typing a Start or a new task needs keyboard focus; showInactive still keeps the
+      // break from taking it until the user clicks into the window.
+      focusable: showBreaksAsRegularWindows || !isBlank,
       alwaysOnTop: !showBreaksAsRegularWindows,
       hasShadow: false,
       title: 'Stretchly',
@@ -1696,6 +1698,8 @@ ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
 ipcMain.handle('task-hours-create-task', (event, description) => taskHours.createTask(description))
 
 ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTaskDone(taskId))
+
+ipcMain.handle('task-hours-set-start', (event, choice) => taskHours.setStart(choice))
 
 ipcMain.on('open-preferences', function (event) {
   createPreferencesWindow()

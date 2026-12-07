@@ -18,6 +18,20 @@
   color: #D0021B;
 }
 
+#start {
+  align-items: center;
+  column-gap: 12px;
+  display: flex;
+}
+
+#start input[type="text"] {
+  width: 80px;
+}
+
+.tasks-time .hint {
+  opacity: 0.75;
+}
+
 #task-totals,
 #usage {
   align-items: center;

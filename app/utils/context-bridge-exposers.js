@@ -104,7 +104,8 @@ function exposeTaskHours () {
     dayResult: () => ipcRenderer.invoke('task-hours-day-result'),
     assign: (choice) => ipcRenderer.invoke('task-hours-assign', choice),
     createTask: (description) => ipcRenderer.invoke('task-hours-create-task', description),
-    markTaskDone: (taskId) => ipcRenderer.invoke('task-hours-mark-task-done', taskId)
+    markTaskDone: (taskId) => ipcRenderer.invoke('task-hours-mark-task-done', taskId),
+    setStart: (choice) => ipcRenderer.invoke('task-hours-set-start', choice)
   })
 }
 
