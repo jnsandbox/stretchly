@@ -1,5 +1,5 @@
 import './platform.js'
-import { drawDayTotal, drawEnd, drawStart, drawTaskTotals, drawUsage, taskHoursActions, taskPicker } from './utils/taskHoursWidgets.js'
+import { cell, drawDayTotal, drawEnd, drawStart, drawTaskTotals, drawUsage, taskHoursActions, taskPicker } from './utils/taskHoursWidgets.js'
 
 // A left-out stretch being added, shown until both its times are typed.
 let addingLeftOut = false
@@ -35,13 +35,6 @@ function drawDaySteps ({ isToday, previousDate, nextDate }) {
   const nextButton = document.getElementById('next-day')
   nextButton.disabled = isToday
   nextButton.onclick = () => step(nextDate)
-}
-
-function cell (text, ...classNames) {
-  const element = document.createElement('span')
-  element.textContent = text
-  element.classList.add(...classNames)
-  return element
 }
 
 // Saved on Enter or on leaving the field: a time field holds a valid time after the first

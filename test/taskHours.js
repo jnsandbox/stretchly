@@ -863,6 +863,17 @@ describe('the task-hours result for an earlier day', () => {
     expect(bookedHoursPerTask(result)).toEqual({ Tooling: 0 })
   })
 
+  it('says a day without window data has none, asking whether the extension runs, and says nothing on a day with data', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+
+    expect(module.dayResult({ date: earlierDate }).usageWarning).toBe('No window data on this day. Is the focus-log extension running?')
+    vi.setSystemTime(new Date('2026-10-20T07:00:00.000+02:00'))
+    expect(module.dayResult().usageWarning).toBe('No window data today. Is the focus-log extension running?')
+    vi.setSystemTime(new Date('2026-10-20T12:00:00.000+02:00'))
+    expect(module.dayResult().usageWarning).toBe(null)
+  })
+
   it('names the days before and after, with none after today, and refuses a day after today', async () => {
     const module = taskHours()
     expect(module.dayResult({ date: earlierDate })).toMatchObject({ previousDate: '2026-10-17', nextDate: '2026-10-19' })

@@ -45,7 +45,7 @@ export const otherEntryName = 'Other'
 const listedEntrySeconds = 10 * 60
 
 const newlineByte = 0x0a
-const extensionQuestion = 'Is the focus-log extension running?'
+export const extensionQuestion = 'Is the focus-log extension running?'
 
 // The extension's default log, in the user's home folder.
 export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
@@ -78,14 +78,6 @@ export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)
   const spells = []
   const openAway = new Set()
   let spellStart = null
-  const addSpell = (spell) => {
-    const previous = spells[spells.length - 1]
-    if (previous && spell.from <= previous.until) {
-      previous.until = Math.max(previous.until, spell.until)
-    } else {
-      spells.push(spell)
-    }
-  }
   const isAway = () => kinds.some(kind => openAway.has(kind))
   for (const line of lines) {
     const wasAway = isAway()
@@ -94,11 +86,25 @@ export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)
     if (!wasAway && isAway()) {
       spellStart = line.event === 'idle_start' ? time - idleDelayMilliseconds : time
     } else if (wasAway && !isAway()) {
-      addSpell({ from: spellStart, until: time })
+      spells.push({ from: spellStart, until: time })
     }
   }
-  if (isAway()) addSpell({ from: spellStart, until })
-  return spells
+  if (isAway()) spells.push({ from: spellStart, until })
+  return mergedIntervals(spells)
+}
+
+// Intervals that overlap or touch joined into one, in time order.
+export function mergedIntervals (intervals) {
+  const merged = []
+  for (const { from, until } of [...intervals].sort((first, second) => first.from - second.from)) {
+    const previous = merged[merged.length - 1]
+    if (previous && from <= previous.until) {
+      previous.until = Math.max(previous.until, until)
+    } else {
+      merged.push({ from, until })
+    }
+  }
+  return merged
 }
 
 // The log is never rotated, so it is read backwards, back to the last focus line before

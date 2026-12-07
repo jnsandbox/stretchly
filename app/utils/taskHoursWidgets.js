@@ -43,7 +43,7 @@ export function taskHoursActions ({ errorElement, draw, shownDate = () => null }
   return actions
 }
 
-function cell (text, ...classNames) {
+export function cell (text, ...classNames) {
   const element = document.createElement('span')
   element.textContent = text
   element.classList.add(...classNames)
@@ -185,9 +185,8 @@ export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
 
 export function drawUsage (usage, result, actions) {
   usage.replaceChildren()
-  if (result.entries.length === 0) {
-    const when = result.isToday ? 'today' : 'on this day'
-    usage.append(cell(`No window data ${when}. Is the focus-log extension running?`, 'empty'))
+  if (result.usageWarning !== null) {
+    usage.append(cell(result.usageWarning, 'empty'))
     return
   }
   for (const entry of result.entries) {
