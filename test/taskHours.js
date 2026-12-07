@@ -684,16 +684,19 @@ describe('the task-hours calls', () => {
     writer.setCallTimes({ date, call: 'Brainstorm', start: '09:15', end: '9:45' })
     expect(writer.dayResult().calls).toMatchObject([{ start: '09:15', end: '09:45', seconds: 1800 }])
     expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: '09:45', end: '09:15' })).toThrow('end after it starts')
+    // Against the proposed time of the side left alone too.
+    expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: '10:30', end: null })).toThrow('end after it starts')
+    expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: null, end: '08:30' })).toThrow('end after it starts')
 
     writer.setCallTimes({ date, call: 'Brainstorm', start: null, end: null })
     expect(writer.dayResult().calls).toMatchObject([{ start: '09:00', end: '10:00', edited: false, seconds: 3600 }])
   })
 
-  it('books a second inside two calls to the later call only, leaves away time out of a call, and keeps a call\'s own task when its room is too short to list', async () => {
+  it('books a second inside two calls to the later call only, counts idle time in a call, and keeps a call\'s own task when its room is too short to list', async () => {
     await writeFocusLog([
       jitsi('09:00:00', 1, 'Brainstorm'),
       vsCode('09:10:00'),
-      // Away from 09:19:40, 20 seconds before the idle line.
+      // Listening, idle from 09:19:40.
       event('09:20:00', 'idle_start'),
       event('09:30:00', 'idle_end'),
       // A second call in a tab that never has focus, overlapping the first from 09:45.
@@ -709,10 +712,53 @@ describe('the task-hours calls', () => {
 
     const result = module.dayResult()
     expect(result.calls).toMatchObject([
-      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 2080 },
+      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 2700 },
       { name: 'Ai', start: '09:45', end: '10:10', seconds: 1500 }
     ])
-    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 2080, Tooling: 1200, Design: 1500 })
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 2700, Tooling: 1200, Design: 1500 })
+  })
+
+  it('takes a lock off a call but not idle time, and proposes no idle spell inside a call as left out', async () => {
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'Brainstorm'),
+      // Listening for 40 minutes from 09:04:40.
+      event('09:05:00', 'idle_start'),
+      event('09:45:00', 'idle_end'),
+      event('09:50:00', 'lock'),
+      event('09:55:00', 'unlock'),
+      jitsi('10:00:00', 1, 'Brainstorm', retitle),
+      vsCode('10:00:00'),
+      // Away for 40 minutes outside the call, from 10:29:40.
+      event('10:30:00', 'idle_start'),
+      event('11:10:00', 'idle_end'),
+      event('11:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '11:30' })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([{ start: '09:00', end: '10:00', seconds: 3300 }])
+    expect(result.leftOut.stretches).toMatchObject([{ from: '10:29', until: '11:10', seconds: 2420 }])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3300, Tooling: 3000 })
+  })
+
+  it('reads an earlier day\'s calls from that day\'s lines only, ending a call still open at its midnight', async () => {
+    const earlierDate = '2026-10-18'
+    await writeFocusLog([
+      onDate(earlierDate, jitsi('09:00:00', 1, 'Brainstorm')),
+      onDate(earlierDate, vsCode('10:00:00')),
+      onDate(earlierDate, jitsi('23:00:00', 3, 'Ai')),
+      // The same rooms the next morning.
+      onDate('2026-10-19', jitsi('08:00:00', 1, 'Brainstorm')),
+      onDate('2026-10-19', jitsi('08:30:00', 3, 'Ai'))
+    ])
+
+    expect(taskHoursWithFocusOnly([]).dayResult({ date: earlierDate }).calls).toMatchObject([
+      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 3600 },
+      { name: 'Ai', start: '23:00', end: '00:00', seconds: 3600 }
+    ])
   })
 })
 
