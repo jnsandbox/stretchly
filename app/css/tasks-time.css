@@ -30,7 +30,34 @@
   margin: 20px 0 8px;
 }
 
+#saving-note {
+  margin: -8px 0 16px;
+}
+
 #error {
+  color: #D0021B;
+}
+
+/* Pinned to the corner so the confirmation shows wherever the window is scrolled to. */
+.saved {
+  background-color: var(--main-bg-color);
+  border: 1px solid var(--field-border-color);
+  border-radius: 6px;
+  bottom: 12px;
+  font-size: 12px;
+  opacity: 0;
+  padding: 4px 10px;
+  pointer-events: none;
+  position: fixed;
+  right: 16px;
+  transition: opacity 0.3s;
+}
+
+.saved.shown {
+  opacity: 1;
+}
+
+.saved.failed {
   color: #D0021B;
 }
 

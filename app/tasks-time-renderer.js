@@ -8,6 +8,7 @@ let shownDate = null
 
 const actions = taskHoursActions({
   errorElement: document.getElementById('error'),
+  savedElement: document.getElementById('saved'),
   shownDate: () => shownDate,
   draw: (result) => {
     document.getElementById('day').textContent = `Tasks and time, ${result.date}`
@@ -70,7 +71,7 @@ function drawLeftOut ({ date, leftOut }) {
     const removeButton = document.createElement('button')
     removeButton.textContent = 'Remove'
     removeButton.onclick = () => save(current.filter((other, otherIndex) => otherIndex !== index))
-    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(stretch.duration, 'duration'), removeButton)
+    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(leftOut.stretches[index].duration, 'duration'), removeButton)
   })
   if (addingLeftOut) {
     const fromField = timeField(null, () => saveWhenTyped())
@@ -140,6 +141,9 @@ window.onload = () => {
   document.ondragover = event => event.preventDefault()
   document.ondrop = event => event.preventDefault()
   actions.redraw()
+  window.taskHours.filePath().then((filePath) => {
+    document.getElementById('saving-note').textContent = `Every change is saved as you make it, to ${filePath}.`
+  })
   // Focus time keeps growing while the window is open, so coming back to it redraws.
   window.addEventListener('focus', actions.redraw)
 }

@@ -1722,6 +1722,12 @@ ipcMain.handle('show-debug', (event) => {
   ]
 })
 
+// Shown with the home folder as `~`, the way the README names the config folder.
+ipcMain.handle('task-hours-file-path', () => {
+  const home = app.getPath('home')
+  return taskHours.filePath.startsWith(home) ? `~${taskHours.filePath.slice(home.length)}` : taskHours.filePath
+})
+
 // A null date means today.
 ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ date }))
 

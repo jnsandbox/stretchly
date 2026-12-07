@@ -469,12 +469,17 @@ function typedTimeOfDay (typed) {
   return typed === null || typed.trim() === '' ? null : parsedTimeOfDay(typed)
 }
 
+// Takes `8:30` and `8.30`, a bare hour like `8` or `17`, and digits only like `830`, `0830`
+// or `1730`, whose last two digits are the minutes.
 function parsedTimeOfDay (typed) {
-  const match = /^(\d{1,2})[:.](\d{2})$/.exec(typed.trim())
-  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) {
-    throw new Error(`"${typed}" is not a time of day; type it as hours and minutes, like 08:30.`)
+  const match = /^(\d{1,2})[:.](\d{2})$/.exec(typed.trim()) ||
+    /^(\d{1,2})()$/.exec(typed.trim()) ||
+    /^(\d{1,2})(\d{2})$/.exec(typed.trim())
+  const minutes = match && match[2] !== '' ? match[2] : '00'
+  if (!match || Number(match[1]) > 23 || Number(minutes) > 59) {
+    throw new Error(`"${typed}" is not a time of day; type it as hours and minutes, like 08:30, 830 or 8.`)
   }
-  return `${padded(Number(match[1]))}:${match[2]}`
+  return `${padded(Number(match[1]))}:${minutes}`
 }
 
 // Whole quarter hours in hours typed with a decimal point or comma, or given as a number;
