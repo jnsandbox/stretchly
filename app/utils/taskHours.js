@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
+  awayEndEvents, awayStartEvents, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
   listedEntries, otherEntryName, readFocusLogSince, sshLabelPrefix, vsCodeAppIds
 } from './focusLogSummary.js'
-import { padded } from './logLines.js'
+import { lineTime, padded } from './logLines.js'
 
 // The choice that takes an entry's time off the working day.
 export const notWork = 'not-work'
@@ -65,6 +65,21 @@ function secondsPerChatPerEntry (stretches, desktopNames) {
   return chatsPerEntry
 }
 
+// The first line today with nobody away: lines while the screen is locked, idle or
+// suspended are windows retitling themselves, not the user.
+function firstInputTime (lines, midnight) {
+  const openAway = new Set()
+  for (const line of lines) {
+    if (awayStartEvents[line.event]) {
+      openAway.add(awayStartEvents[line.event])
+      continue
+    }
+    if (awayEndEvents[line.event]) openAway.delete(awayEndEvents[line.event])
+    if (openAway.size === 0 && lineTime(line) >= midnight) return clockText(lineTime(line))
+  }
+  return null
+}
+
 export default class TaskHours {
   constructor ({ filePath, focusLogPath = defaultFocusLogPath }) {
     this.filePath = filePath
@@ -123,13 +138,26 @@ export default class TaskHours {
     this.write(stored)
   }
 
+  // Stores the time of day the work started, typed as hours and minutes; empty text clears it.
+  setStart ({ date, start }) {
+    const stored = this.read()
+    const day = stored.days[date] || (stored.days[date] = {})
+    if (start === null || start.trim() === '') {
+      delete day.start
+    } else {
+      day.start = clockTime(start)
+    }
+    this.write(stored)
+  }
+
   // Today's entries with their chats and site parts, each with its focus seconds and the
   // task picked for it, and each task's focus seconds.
   dayResult () {
     const midnight = startOfToday()
     const date = dateKey(midnight)
     const stored = this.read()
-    const assignments = (stored.days[date] || {}).assignments || {}
+    const storedDay = stored.days[date] || {}
+    const assignments = storedDay.assignments || {}
     const { lines } = readFocusLogSince(this.focusLogPath, midnight)
     const stretches = focusStretches(lines, { from: midnight, until: Date.now() })
     const desktopNames = new Map()
@@ -167,8 +195,16 @@ export default class TaskHours {
         return { ...task, seconds, duration: durationText(seconds) }
       })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
-    return { date, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    return { date, start: storedDay.start ?? null, firstInput: firstInputTime(lines, midnight), entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
+}
+
+function clockTime (typed) {
+  const match = /^(\d{1,2})[:.](\d{2})$/.exec(typed.trim())
+  if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) {
+    throw new Error(`"${typed}" is not a time of day; type it as hours and minutes, like 08:30.`)
+  }
+  return `${padded(Number(match[1]))}:${match[2]}`
 }
 
 function setOrClear (choices, name, task) {

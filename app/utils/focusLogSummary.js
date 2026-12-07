@@ -47,8 +47,8 @@ const extensionQuestion = 'Is the focus-log extension running?'
 // The extension's default log, in the user's home folder.
 export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
 
-const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
-const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
+export const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
+export const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
 // `since`: that line says which window had focus overnight.
@@ -310,7 +310,7 @@ export function durationText (seconds) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-function clockText (epochMilliseconds) {
+export function clockText (epochMilliseconds) {
   const time = new Date(epochMilliseconds)
   return `${padded(time.getHours())}:${padded(time.getMinutes())}`
 }
