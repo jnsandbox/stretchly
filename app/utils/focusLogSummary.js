@@ -302,6 +302,16 @@ function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
 }
 
+const jitsiSite = braveSites.find(site => site.name === 'Jitsi')
+export const jitsiEntryName = braveSiteEntryName(jitsiSite)
+
+// The Jitsi room a window shows, named as its site part, or null for any other window.
+export function jitsiRoomOf (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId) return null
+  const pageTitle = bravePageTitle(focusedWindow.title)
+  return jitsiSite.matches(pageTitle) ? jitsiSite.partOf(pageTitle) : null
+}
+
 export function entryName (focusedWindow, desktopNames) {
   const { appId, title } = focusedWindow
   if (vsCodeAppIds.has(appId)) return `VS Code · ${vsCodeWorkspace(title)}`

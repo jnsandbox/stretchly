@@ -62,10 +62,19 @@
   justify-items: start;
 }
 
+#calls {
+  align-items: center;
+  column-gap: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto 200px auto;
+  row-gap: 6px;
+}
+
 #task-totals > .empty,
 #usage > .empty,
 #day-total > .empty,
 #left-out > .empty,
+#calls > .empty,
 #left-out > .actions {
   grid-column: 1 / -1;
   opacity: 0.75;

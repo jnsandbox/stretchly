@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
   awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock,
-  focusStretches, listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix, vsCodeAppIds
+  focusStretches, jitsiEntryName, jitsiRoomOf, listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix,
+  vsCodeAppIds
 } from './focusLogSummary.js'
-import { padded } from './logLines.js'
+import { lineTime, padded } from './logLines.js'
 
 // The choice that takes an entry's time off the working day.
 export const notWork = 'not-work'
@@ -97,16 +98,52 @@ function taskOfStretch (stretch, entry, chatTitle) {
   return child && child.task !== null ? child.task : entry.task
 }
 
-function secondsWithin (stretch, intervals) {
-  const stretchEnd = stretch.startTime + stretch.seconds * 1000
+function secondsWithin (interval, intervals) {
   return intervals.reduce((total, { from, until }) =>
-    total + Math.max(0, Math.min(until, stretchEnd) - Math.max(from, stretch.startTime)) / 1000, 0)
+    total + Math.max(0, Math.min(until, interval.until) - Math.max(from, interval.from)) / 1000, 0)
+}
+
+function stretchInterval (stretch) {
+  return { from: stretch.startTime, until: stretch.startTime + stretch.seconds * 1000 }
+}
+
+// Jitsi room names are case-insensitive, and a room shows as its lowercase address while
+// its page loads.
+function callIdentity (room) {
+  return room.toLowerCase()
+}
+
+// Each Jitsi room seen since `from`, running from the first line naming it to the last line
+// or focus on it. The last form of its name seen names it, as the page title replaces the
+// address once the page loads. `window` is the room's last window, to look its task up by.
+function proposedCalls (lines, stretches, from) {
+  const callsByIdentity = new Map()
+  const seen = (room, focusedWindow, firstTime, lastTime) => {
+    const identity = callIdentity(room)
+    const call = callsByIdentity.get(identity) || { identity, from: firstTime, until: lastTime }
+    callsByIdentity.set(identity, { ...call, name: room, window: focusedWindow, until: Math.max(call.until, lastTime) })
+  }
+  for (const line of lines) {
+    if ((line.event !== 'focus' && line.event !== 'title') || lineTime(line) < from) continue
+    const focusedWindow = { appId: line.app_id, title: line.title }
+    const room = jitsiRoomOf(focusedWindow)
+    if (room) seen(room, focusedWindow, lineTime(line), lineTime(line))
+  }
+  for (const stretch of stretches) {
+    const room = jitsiRoomOf(stretch)
+    const { from: stretchStart, until: stretchEnd } = stretchInterval(stretch)
+    if (room) seen(room, stretch, stretchStart, stretchEnd)
+  }
+  return [...callsByIdentity.values()].sort((first, second) => first.from - second.from)
 }
 
 export default class TaskHours {
-  constructor ({ filePath, focusLogPath = defaultFocusLogPath }) {
+  // `focusOnlyJitsiRooms` returns the rooms counted by focus like any other window, read on
+  // every request so a changed setting applies at once.
+  constructor ({ filePath, focusLogPath = defaultFocusLogPath, focusOnlyJitsiRooms = () => [] }) {
     this.filePath = filePath
     this.focusLogPath = focusLogPath
+    this.focusOnlyJitsiRooms = focusOnlyJitsiRooms
   }
 
   // Read on every request, so a second window or a hand edit is never overwritten with stale data.
@@ -183,6 +220,24 @@ export default class TaskHours {
     this.setDayValue(date, 'leftOut', parsed)
   }
 
+  // Stores a call's start and end for the day, typed like Start; null or empty text leaves
+  // that end at the time proposed from the log.
+  setCallTimes ({ date, call, start, end }) {
+    const edited = { start: typedTimeOfDay(start), end: typedTimeOfDay(end) }
+    if (edited.start !== null && edited.end !== null && edited.end <= edited.start) {
+      throw new Error(`A call must end after it starts, not ${edited.start} to ${edited.end}.`)
+    }
+    const stored = this.read()
+    const day = stored.days[date] || (stored.days[date] = {})
+    const calls = day.calls || (day.calls = {})
+    if (edited.start === null && edited.end === null) {
+      delete calls[callIdentity(call)]
+    } else {
+      calls[callIdentity(call)] = Object.fromEntries(Object.entries(edited).filter(([, time]) => time !== null))
+    }
+    this.write(stored)
+  }
+
   setDayValue (date, key, value) {
     const stored = this.read()
     const day = stored.days[date] || (stored.days[date] = {})
@@ -240,17 +295,24 @@ export default class TaskHours {
       })
     }
     const working = complete ? workingIntervals(startTime, endTime, leftOutIntervals) : []
+    const entryByName = new Map(entries.map(entry => [entry.name, entry]))
+    const { calls, callIntervals, callSegments } = this.bookedCalls({ date, lines, stretches, midnight, storedDay, entryByName })
 
     // Focus time is the whole day's; the working time is split by focus within it, so
-    // evening use of a task's windows never shifts the split.
+    // evening use of a task's windows never shifts the split. A call takes every second
+    // of itself from whichever window had focus.
     const secondsPerTask = new Map()
     const workingSecondsPerTask = new Map()
-    const entryByName = new Map(entries.map(entry => [entry.name, entry]))
+    const addTime = (task, interval) => {
+      addSeconds(secondsPerTask, task, (interval.until - interval.from) / 1000)
+      addSeconds(workingSecondsPerTask, task, secondsWithin(interval, working))
+    }
     stretches.forEach((stretch, index) => {
       const task = taskOfStretch(stretch, entryByName.get(entryNames[index]), chatTitles[index])
-      addSeconds(secondsPerTask, task, stretch.seconds)
-      addSeconds(workingSecondsPerTask, task, secondsWithin(stretch, working))
+      const { from, until } = stretchInterval(stretch)
+      for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
     })
+    for (const segment of callSegments) addTime(segment.task, segment)
 
     const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id))
     const shares = listedTasks.map(task => workingSecondsPerTask.get(task.id) || 0)
@@ -264,7 +326,60 @@ export default class TaskHours {
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
-    return { date, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    return { date, start, end, firstInput, leftOut, dayTotal, entries, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+  }
+
+  // The calls outside the focus-only rooms, with their times as proposed or edited and the
+  // task each books to; the intervals they run; and the stretches of time they book: a
+  // call's time less any away spell in it, and a second inside two calls goes to the later one only.
+  bookedCalls ({ date, lines, stretches, midnight, storedDay, entryByName }) {
+    const focusOnly = new Set(this.focusOnlyJitsiRooms().map(callIdentity))
+    const editedCalls = storedDay.calls || {}
+    const assignedParts = ((storedDay.assignments || {})[jitsiEntryName] || {}).parts || {}
+    const now = Date.now()
+    const calls = proposedCalls(lines, stretches, midnight)
+      .filter(call => !focusOnly.has(call.identity))
+      .map(call => {
+        const edited = editedCalls[call.identity] || {}
+        return {
+          ...call,
+          bookedFrom: edited.start ? timeOnDate(date, edited.start) : call.from,
+          // A call's end typed ahead books nothing that has not happened yet.
+          bookedUntil: Math.min(edited.end ? timeOnDate(date, edited.end) : call.until, now),
+          edited: Boolean(edited.start || edited.end),
+          // The call's own choice holds even when its room is too short to list in the usage list.
+          task: assignedParts[call.name] ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
+        }
+      })
+    const away = awaySpells(lines, now)
+    const claimed = []
+    const callSegments = []
+    const secondsPerCall = new Map()
+    for (const call of [...calls].sort((first, second) => second.bookedFrom - first.bookedFrom)) {
+      const segments = workingIntervals(call.bookedFrom, call.bookedUntil, [...claimed, ...away])
+      claimed.push({ from: call.bookedFrom, until: call.bookedUntil })
+      secondsPerCall.set(call.identity, intervalsSeconds(segments))
+      callSegments.push(...segments.map(segment => ({ ...segment, task: call.task })))
+    }
+    return {
+      callIntervals: claimed,
+      callSegments: callSegments.sort((first, second) => first.from - second.from),
+      calls: calls.map(call => {
+        const seconds = secondsPerCall.get(call.identity)
+        return {
+          name: call.name,
+          // The usage list entry whose site part for the room holds the call's task.
+          entry: jitsiEntryName,
+          start: clockText(call.bookedFrom),
+          end: clockText(call.bookedUntil),
+          proposed: { start: clockText(call.from), end: clockText(call.until) },
+          edited: call.edited,
+          seconds,
+          duration: durationText(seconds),
+          task: call.task
+        }
+      })
+    }
   }
 }
 

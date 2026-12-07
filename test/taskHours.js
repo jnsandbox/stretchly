@@ -519,3 +519,113 @@ describe('the task-hours day total and booked hours', () => {
     expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
   })
 })
+
+describe('the task-hours calls', () => {
+  const jitsiEntry = 'Brave · Jitsi'
+  const jitsi = (clock, windowId, room, line = focus) => line(clock, windowId, 'brave-browser.desktop', `${room} | Jitsi Meet - Brave`)
+  const vsCode = (clock) => focus(clock, 2, 'code.desktop', `${workspaceTitle} - spec.md`)
+  const callDay = (room) => writeFocusLog([
+    jitsi('09:00:00', 1, room),
+    vsCode('09:10:00'),
+    // The call's tab retitling itself behind another window.
+    jitsi('09:40:00', 1, room, retitle),
+    jitsi('09:50:00', 1, room),
+    vsCode('10:00:00'),
+    event('10:30:00', 'lock')
+  ])
+  const taskHoursWithFocusOnly = (rooms) => new TaskHours({ filePath: taskHoursPath, focusOnlyJitsiRooms: () => rooms, focusLogPath })
+
+  function assignMeetingsAndTooling (module) {
+    const { date } = module.dayResult()
+    const meetings = module.createTask('Meetings')
+    module.assign({ date, entry: jitsiEntry, task: meetings.id })
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    return { date, meetings }
+  }
+
+  it('books a call in full, from the first to the last time its room shows, and counts other focus during it for nothing', async () => {
+    await callDay('Brainstorm')
+    const module = taskHoursWithFocusOnly(['Sprint'])
+    const { date, meetings } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '10:30' })
+
+    const result = module.dayResult()
+    expect(result.calls).toEqual([{
+      name: 'Brainstorm',
+      entry: jitsiEntry,
+      start: '09:00',
+      end: '10:00',
+      proposed: { start: '09:00', end: '10:00' },
+      edited: false,
+      seconds: 3600,
+      duration: '1h 0m',
+      task: meetings.id
+    }])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3600, Tooling: 1800 })
+    expect(bookedHoursPerTask(result)).toEqual({ Meetings: 1, Tooling: 0.5 })
+  })
+
+  it('counts a call in a focus-only room by focus like any other window, and leaves it off the calls', async () => {
+    await callDay('Sprint')
+    const module = taskHoursWithFocusOnly(['Sprint'])
+    assignMeetingsAndTooling(module)
+
+    const result = module.dayResult()
+    expect(result.calls).toEqual([])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1200, Tooling: 4200 })
+  })
+
+  it('counts a room added to the focus-only rooms by focus, whatever the case it is typed in', async () => {
+    await callDay('Brainstorm')
+    const module = taskHoursWithFocusOnly(['Sprint', 'brainstorm'])
+    assignMeetingsAndTooling(module)
+
+    expect(focusSecondsPerTask(module.dayResult())).toEqual({ Meetings: 1200, Tooling: 4200 })
+  })
+
+  it('stores edited call times for the day and books the call by them, until the edit is cleared', async () => {
+    await callDay('Brainstorm')
+    const writer = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(writer)
+    writer.setCallTimes({ date, call: 'Brainstorm', start: '09:15', end: null })
+
+    const edited = taskHoursWithFocusOnly([]).dayResult()
+    expect(edited.calls).toMatchObject([{ start: '09:15', end: '10:00', proposed: { start: '09:00', end: '10:00' }, edited: true, seconds: 2700 }])
+    // Before the call starts, the focus on the call's room and on VS Code count as focus.
+    expect(focusSecondsPerTask(edited)).toEqual({ Meetings: 3300, Tooling: 2100 })
+
+    writer.setCallTimes({ date, call: 'Brainstorm', start: '09:15', end: '9:45' })
+    expect(writer.dayResult().calls).toMatchObject([{ start: '09:15', end: '09:45', seconds: 1800 }])
+    expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: '09:45', end: '09:15' })).toThrow('end after it starts')
+
+    writer.setCallTimes({ date, call: 'Brainstorm', start: null, end: null })
+    expect(writer.dayResult().calls).toMatchObject([{ start: '09:00', end: '10:00', edited: false, seconds: 3600 }])
+  })
+
+  it('books a second inside two calls to the later call only, leaves away time out of a call, and keeps a call\'s own task when its room is too short to list', async () => {
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'Brainstorm'),
+      vsCode('09:10:00'),
+      // Away from 09:19:40, 20 seconds before the idle line.
+      event('09:20:00', 'idle_start'),
+      event('09:30:00', 'idle_end'),
+      // A second call in a tab that never has focus, overlapping the first from 09:45.
+      jitsi('09:45:00', 3, 'Ai', retitle),
+      jitsi('09:50:00', 1, 'Brainstorm'),
+      vsCode('10:00:00'),
+      jitsi('10:10:00', 3, 'Ai', retitle),
+      event('10:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.assign({ date, entry: jitsiEntry, part: 'Ai', task: module.createTask('Design').id })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([
+      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 2080 },
+      { name: 'Ai', start: '09:45', end: '10:10', seconds: 1500 }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 2080, Tooling: 1200, Design: 1500 })
+  })
+})

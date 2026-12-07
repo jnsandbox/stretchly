@@ -1,5 +1,5 @@
 import './platform.js'
-import { drawDayTotal, drawEnd, drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
+import { drawDayTotal, drawEnd, drawStart, drawTaskTotals, drawUsage, taskHoursActions, taskPicker } from './utils/taskHoursWidgets.js'
 
 // A left-out stretch being added, shown until both its times are typed.
 let addingLeftOut = false
@@ -11,6 +11,7 @@ const actions = taskHoursActions({
     drawStart(document.getElementById('start'), result, actions)
     drawEnd(document.getElementById('end'), result, actions)
     drawLeftOut(result)
+    drawCalls(result)
     drawDayTotal(document.getElementById('day-total'), result, { withParts: true })
     drawTaskTotals(document.getElementById('task-totals'), result, actions, { canMarkDone: true })
     drawUsage(document.getElementById('usage'), result, actions)
@@ -88,6 +89,38 @@ function drawLeftOut ({ date, leftOut }) {
     buttons.append(cell('Proposed from the log', 'note'))
   }
   list.append(buttons)
+}
+
+// Each call with its start and end, and the task its whole time is booked to, which is
+// its room's choice in the usage list.
+function drawCalls (result) {
+  const list = document.getElementById('calls')
+  list.replaceChildren()
+  if (result.calls.length === 0) {
+    list.append(cell('No calls today outside the focus-only rooms.', 'empty'))
+    return
+  }
+  for (const call of result.calls) {
+    // A time left as proposed is stored as null, so it keeps following the log.
+    const save = (times) => {
+      const start = times.start === call.proposed.start ? null : times.start
+      const end = times.end === call.proposed.end ? null : times.end
+      actions.change(() => window.taskHours.setCallTimes({ date: result.date, call: call.name, start, end }))
+    }
+    const shown = { start: call.start, end: call.end }
+    const where = { date: result.date, entry: call.entry, part: call.name }
+    const proposal = document.createElement('button')
+    proposal.textContent = 'Use the proposal'
+    proposal.onclick = () => save({ start: null, end: null })
+    list.append(
+      cell(call.name, 'name'),
+      timeField(call.start, (start) => save({ ...shown, start })),
+      timeField(call.end, (end) => save({ ...shown, end })),
+      cell(call.duration, 'duration'),
+      taskPicker(result.tasks, call.task, 'No task', where, actions),
+      call.edited ? proposal : cell(`proposed ${call.proposed.start} to ${call.proposed.end}`, 'note')
+    )
+  }
 }
 
 window.onload = () => {

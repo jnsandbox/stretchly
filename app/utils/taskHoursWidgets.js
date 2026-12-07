@@ -184,7 +184,7 @@ export function drawUsage (usage, result, actions) {
 }
 
 // A done task stays in the picker that still holds it, so the choice shows as made.
-function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
+export function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
   const picker = document.createElement('select')
   const addOption = (value, label) => {
     const option = document.createElement('option')

@@ -77,5 +77,6 @@ export default {
   longBreakManualFinish: false,
   breakHealthMode: false,
   openAtLogin: false,
+  focusOnlyJitsiRooms: ['Sprint'],
   _migratedOpenAtLogin: false
 }
