@@ -7,12 +7,10 @@ const newTaskChoice = 'new-task'
 
 // Workspaces whose chats are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
-// A typed Start that is complete enough to store. The task-hours module still checks the hours and minutes.
+// A typed time of day complete enough to store; the task-hours module still checks its hours and minutes.
 const completeTime = /^\s*\d{1,2}[:.]\d{2}\s*$/
 
-// Returns the window's `change`, which runs a change through the task-hours module and
-// redraws, and `redraw`, which draws a fresh day result and says whether it could load one.
-// `shownDate` gives the date to draw, or null for today.
+// `redraw` says whether it could load a day result, so a window can fall back without one.
 export function taskHoursActions ({ errorElement, draw, shownDate = () => null }) {
   const showError = (error) => {
     errorElement.textContent = `Could not save or load task hours: ${error.message}`

@@ -17,9 +17,8 @@ const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
 
-// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, or on the date
-// `daysLater` from it, in local time. Days are counted by calendar, so a day with a clock
-// change still starts at midnight.
+// Days are counted by calendar, not by 24 hours, so a day with a clock change still starts
+// at midnight.
 function timeOnDate (date, clock, daysLater = 0) {
   const [year, month, day] = date.split('-').map(Number)
   const [hours, minutes] = clock.split(':').map(Number)
@@ -40,9 +39,8 @@ function chatIdentity (chatTitle) {
   return chatTitle.replace(/…$/, '').slice(0, chatIdentityLength)
 }
 
-// The chat title each stretch counts toward, or null outside VS Code. Time on any other
-// tab counts toward the chat last focused in the same window and workspace, and toward
-// the workspace when there was none.
+// A file tab is worked on for the chat last focused in its window and workspace, so its
+// time counts toward that chat; null when there was none, or outside VS Code.
 function chatPerStretch (stretches, entryNames) {
   const lastChatPerWindow = new Map()
   return stretches.map((stretch, index) => {
@@ -110,9 +108,8 @@ function roomChoice (assignedParts, call) {
   return spelling === undefined ? null : assignedParts[spelling]
 }
 
-// A call ends at the end of its last focus too, so a call watched in a focused tab that logs
-// nothing new is not cut short. The page title replaces the address once the page loads, so
-// the last form of a room's name seen names it.
+// A call runs to the end of its last focus, since a focused tab may log nothing new. The
+// last spelling seen names a room, because the page title replaces its address.
 function proposedCalls (lines, stretches, { from, until }) {
   const callsByIdentity = new Map()
   const extendCall = (room, focusedWindow, firstTime, lastTime) => {
@@ -276,10 +273,7 @@ export default class TaskHours {
     this.#write(stored)
   }
 
-  // A day's entries with their chats and site parts, each with its focus seconds and the
-  // task picked for it; each task's focus seconds and booked hours; Start, End, the
-  // left-out stretches and the day total they make. The day is today when `date` is null,
-  // else the earlier day it names as `YYYY-MM-DD`.
+  // Everything the windows show of a day: today when `date` is null, else the `YYYY-MM-DD` it names.
   dayResult ({ date: requestedDate = null } = {}) {
     // Read once, so a request running across midnight sees one today.
     const now = Date.now()
@@ -340,9 +334,7 @@ export default class TaskHours {
     }
     const working = complete ? workingIntervals(startTime, endTime, leftOutIntervals) : []
 
-    // Focus time is the whole day's; the working time is split by focus within it, so
-    // evening use of a task's windows never shifts the split. A call takes every second
-    // of itself from whichever window had focus.
+    // The working time is split by focus within it only, so evening use never shifts the split.
     const secondsPerTask = new Map()
     const workingSecondsPerTask = new Map()
     const addTime = (task, interval) => {
