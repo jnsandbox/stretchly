@@ -103,7 +103,34 @@ function bookedText (hours) {
   return `${hours.toFixed(2)} h`
 }
 
-export function drawTaskTotals (totals, { tasks, notWorkDuration, notWorkSeconds }, actions, { canMarkDone }) {
+// A hand-set value shows as typed; an empty field shows the proportional share greyed, and
+// emptying a field clears its hand-set value.
+function bookedHoursField (task, date, actions) {
+  const field = document.createElement('input')
+  field.type = 'text'
+  field.classList.add('booked')
+  const storedText = task.handSetHours === null ? '' : String(task.handSetHours)
+  field.value = storedText
+  field.placeholder = task.bookedHours.toFixed(2)
+  field.title = 'Type hours to fix this task\'s booked hours; empty it to go back to its share.'
+  let finished = false
+  const save = () => {
+    if (finished || field.value.trim() === storedText) return
+    finished = true
+    actions.change(() => window.taskHours.setBookedHours({ date, task: task.id, hours: field.value }))
+  }
+  field.onkeydown = (event) => {
+    if (event.key === 'Enter') save()
+    if (event.key === 'Escape') {
+      finished = true
+      actions.redraw()
+    }
+  }
+  field.onblur = save
+  return field
+}
+
+export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { canMarkDone, canHandSet }) {
   totals.replaceChildren()
   if (tasks.length === 0) {
     totals.append(cell('No tasks yet. Type one into a task picker below.', 'empty'))
@@ -111,7 +138,10 @@ export function drawTaskTotals (totals, { tasks, notWorkDuration, notWorkSeconds
   }
   totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'), cell('', 'heading'))
   for (const task of tasks) {
-    totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(bookedText(task.bookedHours), 'duration'))
+    const booked = canHandSet
+      ? bookedHoursField(task, date, actions)
+      : cell(task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`, 'duration')
+    totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), booked)
     if (task.done) {
       totals.append(cell('done', 'done'))
     } else if (canMarkDone) {
@@ -142,8 +172,11 @@ export function drawDayTotal (container, { dayTotal }, { withParts }) {
     )
   }
   container.append(cell('Booked, to the nearest quarter hour', 'name', 'sum'), cell(bookedText(dayTotal.bookedHours), 'duration', 'sum'))
+  if (dayTotal.handSetExceeds) {
+    container.append(cell('Hand-set booked hours add up to more than the day total, so the other tasks get nothing.', 'empty', 'incomplete'))
+  }
   if (dayTotal.bookedToNoTask) {
-    container.append(cell('Not booked to any task: no task picked for an entry had focus between Start and End.', 'empty', 'incomplete'))
+    container.append(cell('Not booked to any task: no task without hand-set hours had focus between Start and End.', 'empty', 'incomplete'))
   }
 }
 

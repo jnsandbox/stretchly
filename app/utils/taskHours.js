@@ -183,6 +183,23 @@ export default class TaskHours {
     this.setDayValue(date, 'leftOut', parsed)
   }
 
+  // Fixes a task's booked hours for the day, typed as decimal hours and kept rounded to a
+  // quarter hour; empty text or null clears it, so the task goes back to its share.
+  setBookedHours ({ date, task, hours }) {
+    const stored = this.read()
+    if (!stored.tasks.some(candidate => candidate.id === task)) throw new Error(`No task with ID ${task}.`)
+    const quarters = typedQuarters(hours)
+    const day = stored.days[date] || (stored.days[date] = {})
+    const handSet = day.bookedHours || (day.bookedHours = {})
+    if (quarters === null) {
+      delete handSet[task]
+      if (Object.keys(handSet).length === 0) delete day.bookedHours
+    } else {
+      handSet[task] = quarters / 4
+    }
+    this.write(stored)
+  }
+
   setDayValue (date, key, value) {
     const stored = this.read()
     const day = stored.days[date] || (stored.days[date] = {})
@@ -252,15 +269,24 @@ export default class TaskHours {
       addSeconds(workingSecondsPerTask, task, secondsWithin(stretch, working))
     })
 
-    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id))
-    const shares = listedTasks.map(task => workingSecondsPerTask.get(task.id) || 0)
+    const handSetHours = storedDay.bookedHours || {}
+    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id) || task.id in handSetHours)
+    const handSetQuarters = listedTasks.map(task => task.id in handSetHours ? handSetHours[task.id] * 4 : null)
+    // A hand-set task takes no share of the rest of the day.
+    const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
     const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal()
-    // With no task to split it over, the day total would vanish from the tasks unnoticed.
-    dayTotal.bookedToNoTask = dayTotal.bookedQuarters > 0 && shares.every(share => share === 0)
-    const quartersPerTask = bookedQuarters(dayTotal.bookedQuarters, shares)
+    const handSetTotal = handSetQuarters.reduce((total, quarters) => total + (quarters ?? 0), 0)
+    const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - handSetTotal) : 0
+    dayTotal.handSetExceeds = complete && handSetTotal > dayTotal.bookedQuarters
+    // With no task to split it over, the rest of the day total would vanish from the tasks unnoticed.
+    dayTotal.bookedToNoTask = restQuarters > 0 && shares.every(share => share === 0)
+    const quartersPerTask = bookedQuarters(restQuarters, shares)
     const tasks = listedTasks.map((task, index) => {
       const seconds = secondsPerTask.get(task.id) || 0
-      return { ...task, seconds, duration: durationText(seconds), bookedHours: quartersPerTask[index] / 4 }
+      const handSet = handSetQuarters[index]
+      // A day that books nothing books nothing to hand-set tasks either.
+      const quarters = handSet === null ? quartersPerTask[index] : complete ? handSet : 0
+      return { ...task, seconds, duration: durationText(seconds), bookedHours: quarters / 4, handSetHours: handSet === null ? null : handSet / 4 }
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
@@ -278,6 +304,19 @@ function parsedTimeOfDay (typed) {
     throw new Error(`"${typed}" is not a time of day; type it as hours and minutes, like 08:30.`)
   }
   return `${padded(Number(match[1]))}:${match[2]}`
+}
+
+// Whole quarter hours in hours typed with a decimal point or comma, or given as a number;
+// null for empty text or null.
+function typedQuarters (typed) {
+  if (typed === null) return null
+  const text = String(typed).trim().replace(',', '.')
+  if (text === '') return null
+  const hours = Number(text)
+  if (!/^\d*\.?\d+$|^\d+\.$/.test(text) || !Number.isFinite(hours)) {
+    throw new Error(`"${typed}" is not a number of hours; type it like 2.5.`)
+  }
+  return Math.round(hours * 4)
 }
 
 function setOrClear (choices, name, task) {
