@@ -236,4 +236,83 @@ describe('the task-hours day result', () => {
 
     expect(focusSecondsPerTask(module.dayResult())).toEqual({ 'Active learning analysis': 0, Tooling: 1800 })
   })
+
+  it('stores Start for a day and reads it back from the file, and clears it when emptied', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('08:30:00', 'lock')
+    ])
+    const writer = taskHours()
+    const { date } = writer.dayResult()
+    writer.setStart({ date, start: '8:05' })
+    expect(taskHours().dayResult().start).toBe('08:05')
+
+    writer.setStart({ date, start: '' })
+    expect(taskHours().dayResult().start).toBeNull()
+  })
+
+  it('refuses a Start that is not a time of day and keeps the one stored', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.setStart({ date, start: '08:05' })
+    expect(() => module.setStart({ date, start: '24:00' })).toThrow('not a time of day')
+    expect(() => module.setStart({ date, start: 'eight' })).toThrow('not a time of day')
+    expect(module.dayResult().start).toBe('08:05')
+  })
+
+  it('shows the log\'s first input today as a hint beside a Start that stays empty', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'lock' },
+      // A window retitling itself behind the lock screen is not input.
+      retitle('06:30:00', 1, 'code.desktop', `${workspaceTitle} - README.md`),
+      event('07:52:00', 'unlock'),
+      focus('07:53:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const result = taskHours().dayResult()
+    expect(result.firstInput).toBe('07:52')
+    expect(result.start).toBeNull()
+  })
+
+  it('knows a lock that began before the last focus line before midnight, so nothing behind it reads as first input', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T22:30:00.000+02:00', event: 'lock' },
+      // A window taking focus behind the lock screen.
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'focus', window_id: 2, app_id: 'org.gnome.Terminal.desktop', title: 'bash' },
+      retitle('06:30:00', 2, 'org.gnome.Terminal.desktop', 'bash - make'),
+      event('07:52:00', 'unlock'),
+      event('08:00:00', 'lock')
+    ])
+    const result = taskHours().dayResult()
+    expect(result.firstInput).toBe('07:52')
+    expect(entryNamed(result, 'org.gnome.Terminal')).toBeUndefined()
+  })
+
+  it('has no first-input hint on a day the log has no input yet', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'suspend' }
+    ])
+    expect(taskHours().dayResult().firstInput).toBeNull()
+  })
+
+  it('counts time in Stretchly\'s own windows toward no entry and no task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:30:00', 2, 'stretchly.desktop', 'Time to take a break!'),
+      focus('08:50:00', 3, 'stretchly.desktop', 'Tasks and time'),
+      focus('09:10:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('09:20:00', 'lock')
+    ])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+
+    const result = module.dayResult()
+    expect(result.entries.map(entry => entry.name)).toEqual([workspaceEntry])
+    expect(focusSecondsPerTask(result)).toEqual({ Tooling: 2400 })
+  })
 })

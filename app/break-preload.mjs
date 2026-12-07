@@ -5,6 +5,7 @@ import {
   exposeRuntime,
   exposeSettings,
   exposeStretchly,
+  exposeTaskHours,
   exposeUtils
 } from './utils/context-bridge-exposers.js'
 
@@ -14,4 +15,5 @@ exposeI18next()
 exposeRuntime()
 exposeSettings()
 exposeStretchly()
+exposeTaskHours()
 exposeUtils()

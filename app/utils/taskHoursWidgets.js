@@ -1,0 +1,183 @@
+// What the Tasks and time view and the Long break window both draw of the task-hours day result.
+
+// The value the task-hours module stores for time that is not work.
+const notWork = 'not-work'
+const noChoice = ''
+const newTaskChoice = 'new-task'
+
+// Workspaces whose chats are unfolded, kept across redraws.
+const unfoldedEntries = new Set()
+// A typed Start that is complete enough to store. The task-hours module still checks the hours and minutes.
+const completeTime = /^\s*\d{1,2}[:.]\d{2}\s*$/
+
+// Returns the window's `change`, which runs a change through the task-hours module and
+// redraws, and `redraw`, which draws a fresh day result and says whether it could load one.
+export function taskHoursActions ({ errorElement, draw }) {
+  const showError = (error) => {
+    errorElement.textContent = `Could not save or load task hours: ${error.message}`
+    errorElement.classList.remove('hidden')
+  }
+  const actions = {
+    change: async (action) => {
+      try {
+        await action()
+        errorElement.classList.add('hidden')
+      } catch (error) {
+        showError(error)
+      }
+      await actions.redraw()
+    },
+    redraw: async () => {
+      let result
+      try {
+        result = await window.taskHours.dayResult()
+      } catch (error) {
+        showError(error)
+        return false
+      }
+      draw(result)
+      return true
+    }
+  }
+  return actions
+}
+
+function cell (text, ...classNames) {
+  const element = document.createElement('span')
+  element.textContent = text
+  element.classList.add(...classNames)
+  return element
+}
+
+// Start is only ever what was typed; the log's first input stays a hint beside it.
+export function drawStart (container, result, actions) {
+  container.replaceChildren()
+  const field = document.createElement('input')
+  field.type = 'text'
+  field.placeholder = 'hh:mm'
+  field.value = result.start ?? ''
+  // Redrawing removes the field, which blurs it, so the field is done after its first save or Escape.
+  let finished = false
+  const save = () => {
+    if (finished || field.value.trim() === (result.start ?? '')) return
+    finished = true
+    actions.change(() => window.taskHours.setStart({ date: result.date, start: field.value }))
+  }
+  // A break window is destroyed without unloading its page, so a complete time is stored as
+  // it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
+  field.oninput = () => {
+    if (completeTime.test(field.value)) window.taskHours.setStart({ date: result.date, start: field.value }).catch(() => {})
+  }
+  field.onkeydown = (event) => {
+    if (event.key === 'Enter') save()
+    if (event.key === 'Escape') {
+      finished = true
+      actions.redraw()
+    }
+  }
+  field.onblur = save
+  container.append(cell('Start', 'label'), field)
+  if (result.firstInput !== null) container.append(cell(`first input ${result.firstInput}`, 'hint'))
+}
+
+export function drawTaskTotals (totals, { tasks, notWorkDuration, notWorkSeconds }, actions, { canMarkDone }) {
+  totals.replaceChildren()
+  if (tasks.length === 0) {
+    totals.append(cell('No tasks yet. Type one into a task picker below.', 'empty'))
+    return
+  }
+  for (const task of tasks) {
+    totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'))
+    if (task.done) {
+      totals.append(cell('done', 'done'))
+    } else if (canMarkDone) {
+      const doneButton = document.createElement('button')
+      doneButton.textContent = 'Mark done'
+      doneButton.onclick = () => actions.change(() => window.taskHours.markTaskDone(task.id))
+      totals.append(doneButton)
+    } else {
+      totals.append(cell('', 'done'))
+    }
+  }
+  if (notWorkSeconds > 0) totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'done'))
+}
+
+export function drawUsage (usage, result, actions) {
+  usage.replaceChildren()
+  if (result.entries.length === 0) {
+    usage.append(cell('No window data today. Is the focus-log extension running?', 'empty'))
+    return
+  }
+  for (const entry of result.entries) {
+    const children = entry.chats || entry.parts || []
+    const foldable = Boolean(entry.chats)
+    const unfolded = !foldable || unfoldedEntries.has(entry.name)
+    const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
+    if (foldable) {
+      nameCell.classList.add('foldable')
+      nameCell.onclick = () => {
+        if (unfoldedEntries.has(entry.name)) unfoldedEntries.delete(entry.name)
+        else unfoldedEntries.add(entry.name)
+        drawUsage(usage, result, actions)
+      }
+    }
+    // The Other line sums entries too short to pick a task for.
+    const picker = 'task' in entry ? taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions) : cell('', 'picker')
+    usage.append(nameCell, cell(entry.duration, 'duration'), picker)
+    if (!unfolded) continue
+    for (const child of children) {
+      const choice = entry.chats
+        ? { date: result.date, entry: entry.name, chat: child.name }
+        : { date: result.date, entry: entry.name, part: child.name }
+      usage.append(
+        cell(child.name, 'name', 'child'),
+        cell(child.duration, 'duration', 'child'),
+        taskPicker(result.tasks, child.task, entry.chats ? 'As workspace' : 'As site', choice, actions)
+      )
+    }
+  }
+}
+
+// A done task stays in the picker that still holds it, so the choice shows as made.
+function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
+  const picker = document.createElement('select')
+  const addOption = (value, label) => {
+    const option = document.createElement('option')
+    option.value = value
+    option.textContent = label
+    picker.append(option)
+  }
+  addOption(noChoice, noChoiceLabel)
+  for (const task of tasks) {
+    if (!task.done || task.id === currentTask) addOption(String(task.id), task.description)
+  }
+  addOption(notWork, 'Not work')
+  addOption(newTaskChoice, 'New task…')
+  picker.value = currentTask === null ? noChoice : String(currentTask)
+  picker.onchange = () => {
+    if (picker.value === newTaskChoice) {
+      picker.replaceWith(newTaskField(where, actions))
+      return
+    }
+    const task = picker.value === noChoice ? null : picker.value === notWork ? notWork : Number(picker.value)
+    actions.change(() => window.taskHours.assign({ ...where, task }))
+  }
+  return picker
+}
+
+function newTaskField (where, actions) {
+  const field = document.createElement('input')
+  field.type = 'text'
+  field.placeholder = 'New task, then Enter'
+  field.onkeydown = (event) => {
+    if (event.key === 'Escape') actions.redraw()
+    if (event.key !== 'Enter' || field.value.trim() === '') return
+    actions.change(async () => {
+      const task = await window.taskHours.createTask(field.value)
+      await window.taskHours.assign({ ...where, task: task.id })
+    })
+  }
+  field.onblur = () => { if (field.value.trim() === '') actions.redraw() }
+  setTimeout(() => field.focus(), 0)
+  return field
+}
