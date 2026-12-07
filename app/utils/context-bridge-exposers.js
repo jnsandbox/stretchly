@@ -108,7 +108,8 @@ function exposeTaskHours () {
     setStart: (choice) => ipcRenderer.invoke('task-hours-set-start', choice),
     setEnd: (choice) => ipcRenderer.invoke('task-hours-set-end', choice),
     setLeftOut: (choice) => ipcRenderer.invoke('task-hours-set-left-out', choice),
-    setCallTimes: (choice) => ipcRenderer.invoke('task-hours-set-call-times', choice)
+    setCallTimes: (choice) => ipcRenderer.invoke('task-hours-set-call-times', choice),
+    setBookedHours: (choice) => ipcRenderer.invoke('task-hours-set-booked-hours', choice)
   })
 }
 

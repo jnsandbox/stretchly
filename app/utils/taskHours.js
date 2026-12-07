@@ -13,6 +13,7 @@ const listedChatSeconds = 60
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
 const quarterHourSeconds = 15 * 60
+const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
 
@@ -174,9 +175,7 @@ export default class TaskHours {
 
   markTaskDone (taskId) {
     const stored = this.read()
-    const task = stored.tasks.find(candidate => candidate.id === taskId)
-    if (!task) throw new Error(`No task with ID ${taskId}.`)
-    task.done = true
+    storedTask(stored, taskId).done = true
     this.write(stored)
   }
 
@@ -234,6 +233,23 @@ export default class TaskHours {
       delete calls[callIdentity(call)]
     } else {
       calls[callIdentity(call)] = Object.fromEntries(Object.entries(edited).filter(([, time]) => time !== null))
+    }
+    this.write(stored)
+  }
+
+  // Fixes a task's booked hours for the day, typed as decimal hours and kept as whole
+  // quarter hours; empty text or null clears it, so the task goes back to its share.
+  setBookedHours ({ date, task, hours }) {
+    const stored = this.read()
+    storedTask(stored, task)
+    const quarters = typedQuarters(hours)
+    const day = stored.days[date] || (stored.days[date] = {})
+    const handSetQuartersPerTask = day.handSetQuartersPerTask || (day.handSetQuartersPerTask = {})
+    if (quarters === null) {
+      delete handSetQuartersPerTask[task]
+      if (Object.keys(handSetQuartersPerTask).length === 0) delete day.handSetQuartersPerTask
+    } else {
+      handSetQuartersPerTask[task] = quarters
     }
     this.write(stored)
   }
@@ -314,15 +330,30 @@ export default class TaskHours {
     })
     for (const segment of callSegments) addTime(segment.task, segment)
 
-    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id))
-    const shares = listedTasks.map(task => workingSecondsPerTask.get(task.id) || 0)
+    const handSetQuartersPerTask = storedDay.handSetQuartersPerTask || {}
+    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id) || task.id in handSetQuartersPerTask)
+    const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
+    // A hand-set task takes no share of the rest of the day.
+    const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
     const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal()
-    // With no task to split it over, the day total would vanish from the tasks unnoticed.
-    dayTotal.bookedToNoTask = dayTotal.bookedQuarters > 0 && shares.every(share => share === 0)
-    const quartersPerTask = bookedQuarters(dayTotal.bookedQuarters, shares)
+    const handSetTotal = handSetQuarters.reduce((total, quarters) => total + (quarters ?? 0), 0)
+    const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - handSetTotal) : 0
+    dayTotal.handSetExceeds = complete && handSetTotal > dayTotal.bookedQuarters
+    // With no task to split it over, the rest of the day total would vanish from the tasks unnoticed.
+    dayTotal.bookedToNoTask = restQuarters > 0 && shares.every(share => share === 0)
+    const quartersPerTask = bookedQuarters(restQuarters, shares)
     const tasks = listedTasks.map((task, index) => {
       const seconds = secondsPerTask.get(task.id) || 0
-      return { ...task, seconds, duration: durationText(seconds), bookedHours: quartersPerTask[index] / 4 }
+      const taskHandSetQuarters = handSetQuarters[index]
+      // A day that books nothing books nothing to hand-set tasks either.
+      const quarters = taskHandSetQuarters === null ? quartersPerTask[index] : complete ? taskHandSetQuarters : 0
+      return {
+        ...task,
+        seconds,
+        duration: durationText(seconds),
+        bookedHours: hoursOf(quarters),
+        handSetHours: taskHandSetQuarters === null ? null : hoursOf(taskHandSetQuarters)
+      }
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
@@ -395,6 +426,29 @@ function parsedTimeOfDay (typed) {
   return `${padded(Number(match[1]))}:${match[2]}`
 }
 
+// Whole quarter hours in hours typed with a decimal point or comma, or given as a number;
+// null for empty text or null.
+function typedQuarters (typed) {
+  if (typed === null) return null
+  const text = String(typed).trim().replace(',', '.')
+  if (text === '') return null
+  const hours = Number(text)
+  if (!/^\d*\.?\d+$|^\d+\.$/.test(text) || !Number.isFinite(hours)) {
+    throw new Error(`"${typed}" is not a number of hours; type it like 2.5.`)
+  }
+  return Math.round(hours * quartersPerHour)
+}
+
+function hoursOf (quarters) {
+  return quarters / quartersPerHour
+}
+
+function storedTask (stored, taskId) {
+  const task = stored.tasks.find(candidate => candidate.id === taskId)
+  if (!task) throw new Error(`No task with ID ${taskId}.`)
+  return task
+}
+
 function setOrClear (choices, name, task) {
   if (task === null) {
     delete choices[name]
@@ -434,7 +488,7 @@ function dayTotalOf (working, startTime, endTime, notWorkSeconds) {
     incomplete: false,
     ...withDurations({ spanSeconds, leftOutSeconds: spanSeconds - workingSeconds, notWorkSeconds, workSeconds }),
     bookedQuarters: quarters,
-    bookedHours: quarters / 4
+    bookedHours: hoursOf(quarters)
   }
 }
 

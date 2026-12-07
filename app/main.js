@@ -1713,6 +1713,8 @@ ipcMain.handle('task-hours-set-left-out', (event, choice) => taskHours.setLeftOu
 
 ipcMain.handle('task-hours-set-call-times', (event, choice) => taskHours.setCallTimes(choice))
 
+ipcMain.handle('task-hours-set-booked-hours', (event, choice) => taskHours.setBookedHours(choice))
+
 ipcMain.on('open-preferences', function (event) {
   createPreferencesWindow()
 })
