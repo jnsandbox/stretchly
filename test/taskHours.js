@@ -1,7 +1,7 @@
 import { vi, expect } from 'vitest'
 import { join } from 'path'
 import { tmpdir } from 'node:os'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import TaskHours, { notWork } from '../app/utils/taskHours'
 
 vi.mock('electron-log/main.js', () => ({ default: { warn: vi.fn() } }))
@@ -1023,5 +1023,33 @@ describe('when work started today', () => {
     await writeFocusLog([onDate('2026-10-19', focus('07:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'))])
     module.setStart({ date: '2026-10-20', start: null })
     expect(module.workStartedAt()).toBe(null)
+  })
+})
+
+describe('the daily backup of the task-hours file', () => {
+  function backedUpTaskHours () {
+    return new TaskHours({ filePath: taskHoursPath, focusLogPath, backupFolder: join(dataFolder, 'backups') })
+  }
+
+  it('copies the file as it was before the first write of a day', async () => {
+    const before = JSON.stringify({ tasks: [{ id: 1, description: 'Earlier task', done: false, firstDate: '2026-10-19' }], days: {} })
+    await writeFile(taskHoursPath, before)
+    backedUpTaskHours().createTask('Report')
+    expect(await readFile(join(dataFolder, 'backups', 'task-hours-2026-10-20.json'), 'utf8')).toBe(before)
+  })
+
+  it('keeps the day\'s first copy when the file is written again that day', async () => {
+    const before = JSON.stringify({ tasks: [], days: {} })
+    await writeFile(taskHoursPath, before)
+    const module = backedUpTaskHours()
+    module.createTask('Report')
+    module.createTask('Review')
+    expect(await readFile(join(dataFolder, 'backups', 'task-hours-2026-10-20.json'), 'utf8')).toBe(before)
+  })
+
+  it('makes no copy before the file exists, and still writes it', async () => {
+    backedUpTaskHours().createTask('Report')
+    expect(await readdir(dataFolder)).not.toContain('backups')
+    expect(JSON.parse(await readFile(taskHoursPath, 'utf8')).tasks.map(task => task.description)).toEqual(['Report'])
   })
 })

@@ -65,9 +65,15 @@ export function cell (text, ...classNames) {
   return element
 }
 
-// Start is only ever what was typed; the log's first input stays a hint beside it.
-export function drawStart (container, result, actions) {
+// Start is only ever what was typed; the log's first input stays a hint beside it. Without
+// `typing` the window takes no keyboard focus, so Start shows as text.
+export function drawStart (container, result, actions, { typing = true } = {}) {
   const hint = result.firstInput === null ? null : `first input ${result.firstInput}`
+  if (!typing) {
+    container.replaceChildren(cell('Start', 'label'), result.start === null ? cell('typed in Tasks and time', 'hint') : cell(result.start, 'value'))
+    if (hint !== null) container.append(cell(hint, 'hint'))
+    return
+  }
   drawTimeOfDay(container, actions, {
     label: 'Start',
     value: result.start,
@@ -149,7 +155,7 @@ function bookedHoursField (task, date, actions) {
 export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { editable }) {
   totals.replaceChildren()
   if (tasks.length === 0) {
-    totals.append(cell('No tasks yet. Type one into a task picker below.', 'empty'))
+    totals.append(cell(editable ? 'No tasks yet. Type one into a task picker below.' : 'No tasks yet. New tasks are typed in Tasks and time.', 'empty'))
     return
   }
   totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'), cell('', 'heading'))
@@ -198,7 +204,8 @@ export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
   }
 }
 
-export function drawUsage (usage, result, actions) {
+// Without `typing` the pickers offer no new task, since the window takes no keyboard focus.
+export function drawUsage (usage, result, actions, { typing = true } = {}) {
   usage.replaceChildren()
   if (result.usageWarning !== null) {
     usage.append(cell(result.usageWarning, 'empty'))
@@ -214,11 +221,11 @@ export function drawUsage (usage, result, actions) {
       nameCell.onclick = () => {
         if (unfoldedEntries.has(entry.name)) unfoldedEntries.delete(entry.name)
         else unfoldedEntries.add(entry.name)
-        drawUsage(usage, result, actions)
+        drawUsage(usage, result, actions, { typing })
       }
     }
     // The Other line sums entries too short to pick a task for.
-    const picker = 'task' in entry ? taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions) : cell('', 'picker')
+    const picker = 'task' in entry ? taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions, { typing }) : cell('', 'picker')
     usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
@@ -228,19 +235,20 @@ export function drawUsage (usage, result, actions) {
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
-        taskPicker(result.tasks, child.task, entry.chats ? 'As workspace' : 'As site', choice, actions)
+        taskPicker(result.tasks, child.task, entry.chats ? 'As workspace' : 'As site', choice, actions, { typing })
       )
     }
   }
 }
 
 // A done task stays in the picker that still holds it, so the choice shows as made.
-export function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
+export function taskPicker (tasks, currentTask, noChoiceLabel, where, actions, { typing = true } = {}) {
   const picker = document.createElement('select')
-  const addOption = (value, label) => {
+  const addOption = (value, label, disabled = false) => {
     const option = document.createElement('option')
     option.value = value
     option.textContent = label
+    option.disabled = disabled
     picker.append(option)
   }
   addOption(noChoice, noChoiceLabel)
@@ -248,7 +256,8 @@ export function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
     if (!task.done || task.id === currentTask) addOption(String(task.id), task.description)
   }
   addOption(notWork, 'Not work')
-  addOption(newTaskChoice, 'New task…')
+  if (typing) addOption(newTaskChoice, 'New task…')
+  else addOption(newTaskChoice, 'New tasks: in Tasks and time', true)
   picker.value = currentTask === null ? noChoice : String(currentTask)
   picker.onchange = () => {
     if (picker.value === newTaskChoice) {

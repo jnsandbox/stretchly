@@ -197,15 +197,7 @@ body.break-health-mode {
   text-align: center;
 }
 
-/* Typing a Start or a new task needs the text cursor and selection the rest of the break turns off. */
-.breaks input[type="text"] {
-  -webkit-user-select: text;
-  user-select: text;
-  cursor: text;
-}
-
-/* Fields take their tint from the break's text color, so they suit any break background. */
-.breaks input[type="text"],
+/* Pickers take their tint from the break's text color, so they suit any break background. */
 .breaks select {
   background-color: color-mix(in srgb, currentColor 12%, transparent);
   border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
@@ -221,20 +213,6 @@ body.break-health-mode {
   padding: 0 12px;
 }
 
-.breaks input[type="text"]::placeholder {
-  color: inherit;
-  opacity: 0.55;
-}
-
-.breaks input[type="text"]::selection {
-  background: color-mix(in srgb, currentColor 35%, transparent);
-}
-
-.break-start input[type="text"] {
-  width: 110px;
-}
-
-.break-usage input[type="text"],
 .break-usage select {
   width: 100%;
 }
@@ -252,18 +230,15 @@ body.break-health-mode {
   text-overflow: ellipsis;
 }
 
-.breaks input[type="text"]:hover,
 .breaks select:hover {
   background-color: color-mix(in srgb, currentColor 18%, transparent);
   border-color: color-mix(in srgb, currentColor 60%, transparent);
 }
 
-.breaks input[type="text"]:focus,
 .breaks select:focus {
   border-color: currentColor;
 }
 
-.breaks input[type="text"]:focus-visible,
 .breaks select:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;

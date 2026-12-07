@@ -359,6 +359,7 @@ async function initialize (isAppStart = true) {
   if (!taskHours) {
     taskHours = new TaskHours({
       filePath: join(app.getPath('userData'), 'task-hours.json'),
+      backupFolder: join(app.getPath('home'), '.local', 'share', 'Stretchly', 'task-hours-backups'),
       focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
     })
   }
@@ -1026,9 +1027,9 @@ function startBreak ({ startedEarly = false } = {}) {
       ...getBlurredBackgroundWindowOptions(),
       backgroundColor: calculateBackgroundColor(settings.get('mainColor')),
       skipTaskbar: !showBreaksAsRegularWindows,
-      // Typing a Start or a new task needs keyboard focus; showInactive still keeps the
-      // break from taking it until the user clicks into the window.
-      focusable: showBreaksAsRegularWindows || !isBlank,
+      // GNOME on X11 places a focusable break window on the first screen whatever its x and y,
+      // so the break window takes no typing and Tasks and time keeps it.
+      focusable: showBreaksAsRegularWindows,
       alwaysOnTop: !showBreaksAsRegularWindows,
       hasShadow: false,
       title: 'Stretchly',
@@ -1072,20 +1073,6 @@ function startBreak ({ startedEarly = false } = {}) {
       }
 
       log.info(`Stretchly: showing window ${localDisplayId + 1} of ${displayManager.getDisplayCount()}`)
-      // GNOME on X11 has placed these focusable windows on the first screen whatever x and y
-      // they were created with; moving each once the window manager has placed it keeps it on
-      // its own display.
-      if (process.platform === 'linux' && !showBreaksAsRegularWindows && windowOptions.x !== undefined) {
-        const intendedBounds = { x: windowOptions.x, y: windowOptions.y, width: windowOptions.width, height: windowOptions.height }
-        setTimeout(() => {
-          if (!breakWinLocal) return
-          const shownBounds = breakWinLocal.getBounds()
-          if (shownBounds.x !== intendedBounds.x || shownBounds.y !== intendedBounds.y) {
-            log.info(`Stretchly: window ${localDisplayId + 1} was placed at ${shownBounds.x},${shownBounds.y}, moving it to ${intendedBounds.x},${intendedBounds.y}`)
-          }
-          breakWinLocal.setBounds(intendedBounds)
-        }, 250)
-      }
       if (process.platform === 'darwin') {
         if (showBreaksAsRegularWindows) {
           breakWinLocal.setFullScreen(settings.get('fullscreen'))

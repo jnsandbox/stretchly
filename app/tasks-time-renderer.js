@@ -25,7 +25,12 @@ const actions = taskHoursActions({
   }
 })
 
-function drawDaySteps ({ isToday, previousDate, nextDate }) {
+function localDateKey (moment) {
+  const padded = (number) => String(number).padStart(2, '0')
+  return `${moment.getFullYear()}-${padded(moment.getMonth() + 1)}-${padded(moment.getDate())}`
+}
+
+function drawDaySteps ({ date, isToday, previousDate, nextDate }) {
   const step = (date) => {
     shownDate = date
     addingLeftOut = false
@@ -36,6 +41,17 @@ function drawDaySteps ({ isToday, previousDate, nextDate }) {
   const nextButton = document.getElementById('next-day')
   nextButton.disabled = isToday
   nextButton.onclick = () => step(nextDate)
+  const dayPicker = document.getElementById('day-picker')
+  dayPicker.value = date
+  dayPicker.max = localDateKey(new Date())
+  // A year typed digit by digit passes through years like 0002 and 0202, which are not loaded.
+  dayPicker.onchange = () => {
+    const picked = dayPicker.value
+    if (picked === '' || picked > dayPicker.max || Number(picked.slice(0, 4)) < 1000) return
+    step(picked)
+  }
+  // A date left half typed or past today goes back to the day shown.
+  dayPicker.onblur = () => { dayPicker.value = date }
 }
 
 // Saved on Enter or on leaving the field: a time field holds a valid time after the first
