@@ -1,3 +1,8 @@
+/* Native parts of the controls, such as the time picker icon and the dropdown list, follow the scheme. */
+:root {
+  color-scheme: light dark;
+}
+
 .tasks-time {
   font-size: 13px;
   letter-spacing: -0.08px;
@@ -13,7 +18,11 @@
   align-items: center;
   column-gap: 12px;
   display: flex;
-  margin: 0 0 12px;
+  margin: 0 0 16px;
+}
+
+#next-day {
+  margin-left: auto;
 }
 
 .tasks-time h2 {
@@ -33,13 +42,19 @@
 }
 
 #end {
-  margin-top: 6px;
+  margin-top: 8px;
+}
+
+/* Lines the Start and End fields up under each other. */
+#start .label,
+#end .label {
+  min-width: 36px;
 }
 
 #start input[type="text"],
 #end input[type="text"],
 #task-totals input.booked {
-  width: 80px;
+  width: 88px;
 }
 
 #task-totals input.booked {
@@ -58,12 +73,12 @@
   align-items: center;
   column-gap: 16px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 200px;
-  row-gap: 6px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(240px, 1fr);
+  row-gap: 8px;
 }
 
 #task-totals {
-  grid-template-columns: minmax(0, 1fr) auto auto 200px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
 }
 
 #day-total {
@@ -79,8 +94,8 @@
   align-items: center;
   column-gap: 16px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto 200px auto;
-  row-gap: 6px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto minmax(200px, 1fr) auto;
+  row-gap: 8px;
 }
 
 #task-totals > .empty,
@@ -119,10 +134,102 @@
   padding-left: 24px;
 }
 
-.tasks-time input[type="text"] {
+.tasks-time input,
+.tasks-time select,
+.tasks-time button {
+  border: 1px solid var(--field-border-color);
+  border-radius: 6px;
   box-sizing: border-box;
+  font-family: inherit;
   font-size: 13px;
+  height: 30px;
+  letter-spacing: inherit;
+}
+
+.tasks-time input,
+.tasks-time select {
+  background-color: var(--field-bg);
+  box-shadow: none;
+  color: var(--main-color);
+  padding: 0 8px;
+}
+
+.tasks-time input[type="text"],
+.tasks-time select {
   width: 100%;
+}
+
+.tasks-time input::placeholder {
+  color: var(--main-color);
+  opacity: 0.45;
+}
+
+/* No arrow comes with an unstyled select, and the page's policy allows no image URLs, so gradients draw it. */
+.tasks-time select {
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%;
+  background-repeat: no-repeat;
+  background-size: 5px 5px;
+  cursor: pointer;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+}
+
+.tasks-time input:hover,
+.tasks-time select:hover {
+  border-color: var(--field-hover-border-color);
+}
+
+.tasks-time button {
+  background: var(--button-bg-color);
+  box-shadow: none;
+  color: var(--button-color);
+  padding: 0 14px;
+  white-space: nowrap;
+}
+
+.tasks-time button:hover {
+  background: var(--button-hover-bg-color);
+}
+
+.tasks-time button:disabled {
+  background: var(--button-bg-color);
+  cursor: default;
+  opacity: 0.45;
+}
+
+.tasks-time input:focus,
+.tasks-time select:focus {
+  border-color: var(--focus-ring-color);
+}
+
+.tasks-time input:focus-visible,
+.tasks-time select:focus-visible,
+.tasks-time button:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+/* Marking a task done is a quiet action on each row, kept smaller than the fields beside it. */
+#task-totals button {
+  background: transparent;
+  font-size: 12px;
+  height: 26px;
+  justify-self: start;
+  padding: 0 10px;
+}
+
+#task-totals button:hover {
+  background: var(--button-bg-color);
+}
+
+.tasks-time button:active:not(:disabled),
+#task-totals button:active {
+  background: var(--button-push-bg);
+  border-color: transparent;
+  color: #FFFFFF;
 }
 
 .tasks-time .heading,
