@@ -523,6 +523,54 @@ describe('the task-hours day total and booked hours', () => {
     expect(module.dayResult().dayTotal).toMatchObject({ leftOutSeconds: 5400, notWorkSeconds: 1800, workSeconds: 7200, bookedHours: 2 })
   })
 
+  it('takes a typed breaks amount off the working time in place of the left-out stretches, until it is cleared', async () => {
+    vi.setSystemTime(new Date('2026-10-20T18:30:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('12:00:00', 'lock'),
+      event('12:40:00', 'unlock'),
+      focus('15:00:00', 2, 'steam.desktop', 'Game'),
+      focus('15:30:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`)
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: 'steam', task: notWork })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '17:00' })
+    const proposed = module.dayResult()
+    expect(proposed.breaks).toBeNull()
+
+    module.setBreaks({ date, breaks: '1h' })
+    const withBreaks = taskHours().dayResult()
+    expect(withBreaks.breaks).toEqual({ seconds: 3600, duration: '1h 0m', loggedAwayDuration: '40m' })
+    // 9h less the hour of breaks and the half hour of Not work; the 40 minutes locked count as work.
+    expect(withBreaks.dayTotal).toMatchObject({ leftOutSeconds: 0, breakSeconds: 3600, notWorkSeconds: 1800, workSeconds: 27000, bookedHours: 7.5 })
+    expect(bookedHoursPerTask(withBreaks)).toEqual({ Tooling: 7.5 })
+
+    module.setLeftOut({ date, stretches: [{ from: '12:00', until: '13:00' }] })
+    expect(module.dayResult().dayTotal).toMatchObject({ leftOutSeconds: 0, workSeconds: 27000 })
+
+    module.setBreaks({ date, breaks: '' })
+    const cleared = module.dayResult()
+    expect(cleared.breaks).toBeNull()
+    expect(cleared.leftOut.stretches).toEqual([{ from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m' }])
+    expect(cleared.dayTotal).toMatchObject({ leftOutSeconds: 3600, breakSeconds: 0, workSeconds: 27000 })
+  })
+
+  it('reads a breaks amount as minutes, whole or decimal hours, or hours and minutes, and refuses anything else', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`)])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    for (const [typed, seconds] of [['45', 2700], ['90m', 5400], ['1h', 3600], ['1h30', 5400], ['1h 30m', 5400], ['1:15', 4500], [' 2H ', 7200], ['1.25h', 4500], ['1,5h', 5400], ['1.25', 4500], ['0.75', 2700], ['.5h', 1800]]) {
+      module.setBreaks({ date, breaks: typed })
+      expect(module.dayResult().breaks.seconds, typed).toBe(seconds)
+    }
+    for (const typed of ['an hour', '1:5', '-30', '1h75', '1.5m', '1.2.5']) {
+      expect(() => module.setBreaks({ date, breaks: typed }), typed).toThrow('not an amount of time')
+    }
+  })
+
   it('proposes an idle spell that reaches 30 minutes only with the 20 seconds before its idle event', async () => {
     vi.setSystemTime(new Date('2026-10-20T18:30:00.000+02:00'))
     await writeFocusLog([

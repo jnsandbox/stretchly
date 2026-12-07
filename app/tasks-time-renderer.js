@@ -18,6 +18,7 @@ const actions = taskHoursActions({
     drawStart(document.getElementById('start'), result, actions)
     drawEnd(document.getElementById('end'), result, actions)
     drawLeftOut(result)
+    drawBreaks(result)
     drawCalls(result)
     drawDayTotal(document.getElementById('day-total'), result, { withParts: true })
     drawTaskTotals(document.getElementById('task-totals'), result, actions, { editable: true })
@@ -71,9 +72,13 @@ function timeField (value, onChange) {
   return field
 }
 
-function drawLeftOut ({ date, leftOut }) {
+function drawLeftOut ({ date, leftOut, breaks }) {
   const list = document.getElementById('left-out')
   list.replaceChildren()
+  if (breaks !== null) {
+    list.append(cell(`The log saw ${breaks.loggedAwayDuration} away in spells of 30 minutes or more.`, 'empty'))
+    return
+  }
   const save = (stretches) => {
     addingLeftOut = false
     actions.change(() => window.taskHours.setLeftOut({ date, stretches }))
@@ -118,6 +123,33 @@ function drawLeftOut ({ date, leftOut }) {
     buttons.append(cell('Proposed from the log', 'note'))
   }
   list.append(buttons)
+}
+
+// One amount for the day's breaks, in place of the stretches; emptying it brings them back.
+function drawBreaks ({ date, breaks }) {
+  const container = document.getElementById('breaks')
+  container.replaceChildren()
+  const field = document.createElement('input')
+  field.type = 'text'
+  field.placeholder = 'like 1h or 1.25h'
+  const storedText = breaks === null ? '' : breaks.duration
+  field.value = storedText
+  // Redrawing removes the field, which blurs it, so the field is done after its first save or Escape.
+  let finished = false
+  const save = () => {
+    if (finished || field.value.trim() === storedText) return
+    finished = true
+    actions.change(() => window.taskHours.setBreaks({ date, breaks: field.value }))
+  }
+  field.onkeydown = (event) => {
+    if (event.key === 'Enter') save()
+    if (event.key === 'Escape') {
+      finished = true
+      actions.redraw()
+    }
+  }
+  field.onblur = save
+  container.append(cell('Breaks', 'label'), field, cell('one amount for the day, in place of the stretches', 'hint'))
 }
 
 // Each call with its start and end, and the task its whole time is booked to, which is
