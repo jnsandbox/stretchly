@@ -1,8 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  awaySpells, clockText, defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, firstInputClock,
-  focusStretches, jitsiEntryName, jitsiRoomOf, listedEntries, otherEntryName, readFocusLogSince, sitePart, sshLabelPrefix,
-  vsCodeAppIds
+  awaySpells, clockText, defaultFocusLogPath, durationText, entryName, firstInputClock, focusStretches, jitsiEntryName,
+  jitsiRoomOf, listedEntries, otherEntryName, readFocusLogSince, sitePart, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -29,15 +28,6 @@ function timeOnDate (date, clock, daysLater = 0) {
 function dateKey (epochMilliseconds) {
   const day = new Date(epochMilliseconds)
   return `${day.getFullYear()}-${padded(day.getMonth() + 1)}-${padded(day.getDate())}`
-}
-
-// The editor tab a VS Code title ends with, after the remote label and the folder.
-function vsCodeTab (title) {
-  if (!title) return null
-  const segments = title.split(' - ').filter(segment => segment !== '')
-  const isRemote = segments.length > 0 && (segments[0].startsWith(sshLabelPrefix) || segments[0].startsWith(devContainerLabelPrefix))
-  const tab = segments.slice(isRemote ? 2 : 1).join(' - ').replace(/^● /, '').trim()
-  return tab === '' ? null : tab
 }
 
 // A Claude chat's title reads as prose; a file tab is a single word.
