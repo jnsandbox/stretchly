@@ -130,7 +130,7 @@ function bookedHoursField (task, date, actions) {
   return field
 }
 
-export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { canMarkDone, canHandSet }) {
+export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { editable }) {
   totals.replaceChildren()
   if (tasks.length === 0) {
     totals.append(cell('No tasks yet. Type one into a task picker below.', 'empty'))
@@ -138,13 +138,13 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
   }
   totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'), cell('', 'heading'))
   for (const task of tasks) {
-    const booked = canHandSet
+    const booked = editable
       ? bookedHoursField(task, date, actions)
       : cell(task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`, 'duration')
     totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), booked)
     if (task.done) {
       totals.append(cell('done', 'done'))
-    } else if (canMarkDone) {
+    } else if (editable) {
       const doneButton = document.createElement('button')
       doneButton.textContent = 'Mark done'
       doneButton.onclick = () => actions.change(() => window.taskHours.markTaskDone(task.id))
@@ -157,7 +157,7 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
 }
 
 // The booked day total, with the parts it is made of where `withParts` is set.
-export function drawDayTotal (container, { dayTotal }, { withParts }) {
+export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
   container.replaceChildren()
   if (dayTotal.incomplete) {
     container.append(cell('Books nothing until Start and End are set, with End after Start. End is typed in Tasks and time.', 'empty', 'incomplete'))
@@ -176,7 +176,9 @@ export function drawDayTotal (container, { dayTotal }, { withParts }) {
     container.append(cell('Hand-set booked hours add up to more than the day total, so the other tasks get nothing.', 'empty', 'incomplete'))
   }
   if (dayTotal.bookedToNoTask) {
-    container.append(cell('Not booked to any task: no task without hand-set hours had focus between Start and End.', 'empty', 'incomplete'))
+    const anyHandSet = tasks.some(task => task.handSetHours !== null)
+    const unbookedTasks = anyHandSet ? 'no task without hand-set hours' : 'no task picked for an entry'
+    container.append(cell(`Not booked to any task: ${unbookedTasks} had focus between Start and End.`, 'empty', 'incomplete'))
   }
 }
 

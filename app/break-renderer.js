@@ -27,7 +27,7 @@ async function showTaskHours (usageElement, usage) {
     draw: (result) => {
       document.querySelector('.break-task-hours').classList.remove('hidden')
       drawStart(document.querySelector('.break-start'), result, actions)
-      drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { canMarkDone: false, canHandSet: false })
+      drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { editable: false })
       drawDayTotal(document.querySelector('.break-day-total'), result, { withParts: false })
       // A stale log keeps its warning in place of the list.
       if (usage && !usage.warning) {

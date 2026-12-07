@@ -12,6 +12,7 @@ const listedChatSeconds = 60
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
 const quarterHourSeconds = 15 * 60
+const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
 
@@ -137,9 +138,7 @@ export default class TaskHours {
 
   markTaskDone (taskId) {
     const stored = this.read()
-    const task = stored.tasks.find(candidate => candidate.id === taskId)
-    if (!task) throw new Error(`No task with ID ${taskId}.`)
-    task.done = true
+    storedTask(stored, taskId).done = true
     this.write(stored)
   }
 
@@ -183,19 +182,19 @@ export default class TaskHours {
     this.setDayValue(date, 'leftOut', parsed)
   }
 
-  // Fixes a task's booked hours for the day, typed as decimal hours and kept rounded to a
-  // quarter hour; empty text or null clears it, so the task goes back to its share.
+  // Fixes a task's booked hours for the day, typed as decimal hours and kept as whole
+  // quarter hours; empty text or null clears it, so the task goes back to its share.
   setBookedHours ({ date, task, hours }) {
     const stored = this.read()
-    if (!stored.tasks.some(candidate => candidate.id === task)) throw new Error(`No task with ID ${task}.`)
+    storedTask(stored, task)
     const quarters = typedQuarters(hours)
     const day = stored.days[date] || (stored.days[date] = {})
-    const handSet = day.bookedHours || (day.bookedHours = {})
+    const handSetQuartersPerTask = day.handSetQuartersPerTask || (day.handSetQuartersPerTask = {})
     if (quarters === null) {
-      delete handSet[task]
-      if (Object.keys(handSet).length === 0) delete day.bookedHours
+      delete handSetQuartersPerTask[task]
+      if (Object.keys(handSetQuartersPerTask).length === 0) delete day.handSetQuartersPerTask
     } else {
-      handSet[task] = quarters / 4
+      handSetQuartersPerTask[task] = quarters
     }
     this.write(stored)
   }
@@ -269,9 +268,9 @@ export default class TaskHours {
       addSeconds(workingSecondsPerTask, task, secondsWithin(stretch, working))
     })
 
-    const handSetHours = storedDay.bookedHours || {}
-    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id) || task.id in handSetHours)
-    const handSetQuarters = listedTasks.map(task => task.id in handSetHours ? handSetHours[task.id] * 4 : null)
+    const handSetQuartersPerTask = storedDay.handSetQuartersPerTask || {}
+    const listedTasks = stored.tasks.filter(task => !task.done || secondsPerTask.has(task.id) || task.id in handSetQuartersPerTask)
+    const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
     const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal()
@@ -283,10 +282,16 @@ export default class TaskHours {
     const quartersPerTask = bookedQuarters(restQuarters, shares)
     const tasks = listedTasks.map((task, index) => {
       const seconds = secondsPerTask.get(task.id) || 0
-      const handSet = handSetQuarters[index]
+      const taskHandSetQuarters = handSetQuarters[index]
       // A day that books nothing books nothing to hand-set tasks either.
-      const quarters = handSet === null ? quartersPerTask[index] : complete ? handSet : 0
-      return { ...task, seconds, duration: durationText(seconds), bookedHours: quarters / 4, handSetHours: handSet === null ? null : handSet / 4 }
+      const quarters = taskHandSetQuarters === null ? quartersPerTask[index] : complete ? taskHandSetQuarters : 0
+      return {
+        ...task,
+        seconds,
+        duration: durationText(seconds),
+        bookedHours: hoursOf(quarters),
+        handSetHours: taskHandSetQuarters === null ? null : hoursOf(taskHandSetQuarters)
+      }
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
@@ -316,7 +321,17 @@ function typedQuarters (typed) {
   if (!/^\d*\.?\d+$|^\d+\.$/.test(text) || !Number.isFinite(hours)) {
     throw new Error(`"${typed}" is not a number of hours; type it like 2.5.`)
   }
-  return Math.round(hours * 4)
+  return Math.round(hours * quartersPerHour)
+}
+
+function hoursOf (quarters) {
+  return quarters / quartersPerHour
+}
+
+function storedTask (stored, taskId) {
+  const task = stored.tasks.find(candidate => candidate.id === taskId)
+  if (!task) throw new Error(`No task with ID ${taskId}.`)
+  return task
 }
 
 function setOrClear (choices, name, task) {
@@ -358,7 +373,7 @@ function dayTotalOf (working, startTime, endTime, notWorkSeconds) {
     incomplete: false,
     ...withDurations({ spanSeconds, leftOutSeconds: spanSeconds - workingSeconds, notWorkSeconds, workSeconds }),
     bookedQuarters: quarters,
-    bookedHours: quarters / 4
+    bookedHours: hoursOf(quarters)
   }
 }
 
