@@ -37,8 +37,14 @@
 }
 
 #start input[type="text"],
-#end input[type="text"] {
+#end input[type="text"],
+#task-totals input.booked {
   width: 80px;
+}
+
+#task-totals input.booked {
+  justify-self: end;
+  text-align: right;
 }
 
 .tasks-time .hint {

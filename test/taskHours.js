@@ -500,6 +500,92 @@ describe('the task-hours day total and booked hours', () => {
     expect(module.dayResult().leftOut.stretches).toEqual([{ from: '10:29', until: '10:59', seconds: 1810, duration: '30m' }])
   })
 
+  it('keeps a hand-set task at its typed hours, rounded to a quarter, and splits the rest of the day total over the others', async () => {
+    vi.setSystemTime(new Date('2026-10-20T14:00:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('10:00:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('12:00:00', 3, 'firefox.desktop', 'Docs')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const reading = module.createTask('Reading')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.assign({ date, entry: 'firefox', task: reading.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '14:00' })
+    expect(bookedHoursPerTask(module.dayResult())).toEqual({ Analysis: 2, Tooling: 2, Reading: 2 })
+
+    module.setBookedHours({ date, task: analysis.id, hours: '3.1' })
+    const handSet = taskHours().dayResult()
+    // 3h stays for Tooling and Reading, split by their equal focus.
+    expect(bookedHoursPerTask(handSet)).toEqual({ Analysis: 3, Tooling: 1.5, Reading: 1.5 })
+    expect(handSet.tasks.map(task => task.handSetHours)).toEqual([3, null, null])
+    expect(handSet.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: false })
+  })
+
+  it('returns a task to its share of the day total once its hand-set hours are cleared', async () => {
+    vi.setSystemTime(new Date('2026-10-20T14:00:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('11:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '14:00' })
+    module.setBookedHours({ date, task: analysis.id, hours: 1 })
+    expect(bookedHoursPerTask(module.dayResult())).toEqual({ Analysis: 1, Tooling: 5 })
+
+    module.setBookedHours({ date, task: analysis.id, hours: '' })
+    const cleared = taskHours().dayResult()
+    expect(bookedHoursPerTask(cleared)).toEqual({ Analysis: 3, Tooling: 3 })
+    expect(cleared.tasks.map(task => task.handSetHours)).toEqual([null, null])
+  })
+
+  it('books nothing to the other tasks and warns when hand-set hours exceed the day total', async () => {
+    vi.setSystemTime(new Date('2026-10-20T14:00:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('10:00:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('12:00:00', 3, 'firefox.desktop', 'Docs')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const reading = module.createTask('Reading')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.assign({ date, entry: 'firefox', task: reading.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '14:00' })
+    module.setBookedHours({ date, task: analysis.id, hours: '4' })
+    module.setBookedHours({ date, task: tooling.id, hours: '2,5' })
+
+    const exceeding = module.dayResult()
+    expect(bookedHoursPerTask(exceeding)).toEqual({ Analysis: 4, Tooling: 2.5, Reading: 0 })
+    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: true, bookedToNoTask: false })
+  })
+
+  it('refuses booked hours that are not a number and keeps the ones stored', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.setBookedHours({ date, task: tooling.id, hours: '2' })
+    expect(() => module.setBookedHours({ date, task: tooling.id, hours: 'two' })).toThrow('not a number of hours')
+    expect(() => module.setBookedHours({ date, task: tooling.id, hours: '-1' })).toThrow('not a number of hours')
+    expect(module.dayResult().tasks[0].handSetHours).toBe(2)
+  })
+
   it('marks a day whose working time no assigned task had focus in as booked to no task', async () => {
     await writeFocusLog([
       // The assigned task had focus only before Start.

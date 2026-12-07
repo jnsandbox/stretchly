@@ -18,7 +18,7 @@ const actions = taskHoursActions({
     drawEnd(document.getElementById('end'), result, actions)
     drawLeftOut(result)
     drawDayTotal(document.getElementById('day-total'), result, { withParts: true })
-    drawTaskTotals(document.getElementById('task-totals'), result, actions, { canMarkDone: true })
+    drawTaskTotals(document.getElementById('task-totals'), result, actions, { editable: true })
     drawUsage(document.getElementById('usage'), result, actions)
   }
 })
