@@ -62,13 +62,15 @@
 }
 
 #start,
-#end {
+#end,
+#breaks {
   align-items: center;
   column-gap: 12px;
   display: flex;
 }
 
-#end {
+#end,
+#breaks {
   margin-top: 8px;
 }
 
@@ -80,6 +82,7 @@
 
 #start input[type="text"],
 #end input[type="text"],
+#breaks input[type="text"],
 #task-totals input.booked {
   width: 88px;
 }

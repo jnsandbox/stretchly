@@ -255,6 +255,12 @@ export default class TaskHours {
     this.#setDayValue(date, 'leftOut', parsed)
   }
 
+  // Stores the day's breaks as one amount, typed like `1h`, `45` or `1:15`, which then
+  // replaces the left-out stretches; null or empty text drops it, so the stretches count again.
+  setBreaks ({ date, breaks }) {
+    this.#setDayValue(date, 'breakMinutes', breaks === null || breaks.trim() === '' ? null : parsedMinutes(breaks))
+  }
+
   // Stores a call's start and end for the day, typed like Start; null or empty text leaves
   // that end at the time proposed from the log.
   setCallTimes ({ date, call, start, end }) {
@@ -390,9 +396,10 @@ export default class TaskHours {
       ...lockedOrSuspended,
       ...awaySpells(lines, dayEnd, ['idle']).flatMap(idle => workingIntervals(idle.from, idle.until, callIntervals))
     ])
+    const proposedIntervals = complete ? proposedLeftOut(awayFromWork, startTime, endTime) : []
     const leftOutIntervals = storedDay.leftOut
       ? storedDay.leftOut.map(({ from, until }) => ({ from: timeOnDate(date, from), until: timeOnDate(date, until) }))
-      : complete ? proposedLeftOut(awayFromWork, startTime, endTime) : []
+      : proposedIntervals
     const leftOut = {
       edited: Boolean(storedDay.leftOut),
       stretches: leftOutIntervals.map(({ from, until }) => {
@@ -400,7 +407,12 @@ export default class TaskHours {
         return { from: clockText(from), until: clockText(until), seconds, duration: durationText(seconds) }
       })
     }
-    const working = complete ? workingIntervals(startTime, endTime, leftOutIntervals) : []
+    const breakSeconds = (storedDay.breakMinutes ?? 0) * 60
+    const breaks = storedDay.breakMinutes === undefined
+      ? null
+      : { seconds: breakSeconds, duration: durationText(breakSeconds), loggedAwayDuration: durationText(intervalsSeconds(proposedIntervals)) }
+    // A breaks amount says nothing of when, so the whole of Start to End is split by focus.
+    const working = complete ? workingIntervals(startTime, endTime, breaks === null ? leftOutIntervals : []) : []
 
     // The working time is split by focus within it only, so evening use never shifts the split.
     const secondsPerTask = new Map()
@@ -424,7 +436,7 @@ export default class TaskHours {
     const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
-    const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0) : incompleteDayTotal()
+    const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0, breakSeconds) : incompleteDayTotal()
     const handSetTotal = handSetQuarters.reduce((total, quarters) => total + (quarters ?? 0), 0)
     const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - handSetTotal) : 0
     dayTotal.handSetExceeds = complete && handSetTotal > dayTotal.bookedQuarters
@@ -450,7 +462,7 @@ export default class TaskHours {
     // The view never steps past today.
     const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
     const usageWarning = entries.length === 0 ? `No window data ${isToday ? 'today' : 'on this day'}. ${extensionQuestion}` : null
-    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, breaks, dayTotal, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
 
   // A meeting listened to is booked in full, so idle time stays in a call and only a lock
@@ -505,6 +517,20 @@ export default class TaskHours {
       })
     }
   }
+}
+
+// Takes minutes like `45` or `90m`, hours like `1h`, and hours with minutes like `1h30`,
+// `1h 30m`, `1:15` or `1.15`.
+function parsedMinutes (typed) {
+  const text = typed.trim().toLowerCase()
+  const minutesOnly = /^(\d+)m?$/.exec(text)
+  if (minutesOnly) return Number(minutesOnly[1])
+  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text) || /^(\d+)[:.](\d{2})$/.exec(text)
+  const minutes = Number(hoursAndMinutes?.[2] ?? 0)
+  if (!hoursAndMinutes || minutes > 59) {
+    throw new Error(`"${typed}" is not an amount of time; type it like 1h, 45, 1:15 or 1h30.`)
+  }
+  return Number(hoursAndMinutes[1]) * 60 + minutes
 }
 
 function typedTimeOfDay (typed) {
@@ -608,7 +634,7 @@ function addSeconds (secondsPerTask, task, seconds) {
 }
 
 function incompleteDayTotal () {
-  return { incomplete: true, ...withDurations({ spanSeconds: 0, leftOutSeconds: 0, notWorkSeconds: 0, workSeconds: 0 }), bookedQuarters: 0, bookedHours: 0 }
+  return { incomplete: true, ...withDurations({ spanSeconds: 0, leftOutSeconds: 0, breakSeconds: 0, notWorkSeconds: 0, workSeconds: 0 }), bookedQuarters: 0, bookedHours: 0 }
 }
 
 // Adds `spanDuration` beside `spanSeconds` and so on, as the windows show them.
@@ -618,16 +644,16 @@ function withDurations (secondsByName) {
   return named
 }
 
-// The working time is Start to End less the left-out stretches and less the Not work time
-// in what remains, rounded to whole quarter hours.
-function dayTotalOf (working, startTime, endTime, notWorkSeconds) {
+// The working time is Start to End less the left-out stretches, the breaks amount and the
+// Not work time in what remains, rounded to whole quarter hours.
+function dayTotalOf (working, startTime, endTime, notWorkSeconds, breakSeconds) {
   const spanSeconds = (endTime - startTime) / 1000
   const workingSeconds = intervalsSeconds(working)
-  const workSeconds = Math.max(0, workingSeconds - notWorkSeconds)
+  const workSeconds = Math.max(0, workingSeconds - breakSeconds - notWorkSeconds)
   const quarters = Math.round(workSeconds / quarterHourSeconds)
   return {
     incomplete: false,
-    ...withDurations({ spanSeconds, leftOutSeconds: spanSeconds - workingSeconds, notWorkSeconds, workSeconds }),
+    ...withDurations({ spanSeconds, leftOutSeconds: spanSeconds - workingSeconds, breakSeconds, notWorkSeconds, workSeconds }),
     bookedQuarters: quarters,
     bookedHours: hoursOf(quarters)
   }
