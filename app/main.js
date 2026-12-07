@@ -1037,6 +1037,9 @@ function startBreak ({ startedEarly = false } = {}) {
     }
 
     let breakWinLocal = new BrowserWindow(windowOptions)
+    // The default menu's shortcuts, reload and developer tools among them, would work once
+    // the window has focus, and strict mode guards neither.
+    breakWinLocal.removeMenu()
     // seems to help with multiple-displays problems
     breakWinLocal.setSize(windowOptions.width, windowOptions.height)
 

@@ -1,7 +1,4 @@
-// The parts of the task-hours day result both the Tasks and time view and the Long break
-// window draw: Start, the per-task focus times, and the usage list with its task pickers.
-// `actions.change` runs a change through the task-hours module and redraws the window;
-// `actions.redraw` redraws it without a change.
+// What the Tasks and time view and the Long break window both draw of the task-hours day result.
 
 // The value the task-hours module stores for time that is not work.
 const notWork = 'not-work'
@@ -10,6 +7,40 @@ const newTaskChoice = 'new-task'
 
 // Workspaces whose chats are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
+// A typed Start that is complete enough to store. The task-hours module still checks the hours and minutes.
+const completeTime = /^\s*\d{1,2}[:.]\d{2}\s*$/
+
+// Returns the window's `change`, which runs a change through the task-hours module and
+// redraws, and `redraw`, which draws a fresh day result and says whether it could load one.
+export function taskHoursActions ({ errorElement, draw }) {
+  const showError = (error) => {
+    errorElement.textContent = `Could not save or load task hours: ${error.message}`
+    errorElement.classList.remove('hidden')
+  }
+  const actions = {
+    change: async (action) => {
+      try {
+        await action()
+        errorElement.classList.add('hidden')
+      } catch (error) {
+        showError(error)
+      }
+      await actions.redraw()
+    },
+    redraw: async () => {
+      let result
+      try {
+        result = await window.taskHours.dayResult()
+      } catch (error) {
+        showError(error)
+        return false
+      }
+      draw(result)
+      return true
+    }
+  }
+  return actions
+}
 
 function cell (text, ...classNames) {
   const element = document.createElement('span')
@@ -31,6 +62,11 @@ export function drawStart (container, result, actions) {
     if (finished || field.value.trim() === (result.start ?? '')) return
     finished = true
     actions.change(() => window.taskHours.setStart({ date: result.date, start: field.value }))
+  }
+  // A break window is destroyed without unloading its page, so a complete time is stored as
+  // it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
+  field.oninput = () => {
+    if (completeTime.test(field.value)) window.taskHours.setStart({ date: result.date, start: field.value }).catch(() => {})
   }
   field.onkeydown = (event) => {
     if (event.key === 'Enter') save()

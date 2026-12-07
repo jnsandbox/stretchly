@@ -1,7 +1,7 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
-import { drawStart, drawTaskTotals, drawUsage } from './utils/taskHoursWidgets.js'
+import { drawStart, drawTaskTotals, drawUsage, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
 // Window titles are shown as text, never as markup.
@@ -21,30 +21,10 @@ function showUsage (usageElement, usage) {
 // Start, the per-task focus times and a task picker beside every usage entry. When the
 // task-hours file cannot be read, the break still shows the plain usage list.
 async function showTaskHours (usageElement, usage) {
-  const taskHoursElement = document.querySelector('.break-task-hours')
-  const errorElement = document.querySelector('.break-task-hours-error')
-  const showError = (error) => {
-    errorElement.textContent = `Could not save or load task hours: ${error.message}`
-    errorElement.classList.remove('hidden')
-  }
-  const actions = {
-    change: async (action) => {
-      try {
-        await action()
-      } catch (error) {
-        showError(error)
-      }
-      await actions.redraw()
-    },
-    redraw: async () => {
-      let result
-      try {
-        result = await window.taskHours.dayResult()
-      } catch (error) {
-        showError(error)
-        return false
-      }
-      taskHoursElement.classList.remove('hidden')
+  const actions = taskHoursActions({
+    errorElement: document.querySelector('.break-task-hours-error'),
+    draw: (result) => {
+      document.querySelector('.break-task-hours').classList.remove('hidden')
       drawStart(document.querySelector('.break-start'), result, actions)
       drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { canMarkDone: false })
       // A stale log keeps its warning in place of the list.
@@ -52,9 +32,8 @@ async function showTaskHours (usageElement, usage) {
         usageElement.classList.add('with-pickers')
         drawUsage(usageElement, result, actions)
       }
-      return true
     }
-  }
+  })
   if (!await actions.redraw() || (usage && usage.warning)) showUsage(usageElement, usage)
 }
 
