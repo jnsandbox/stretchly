@@ -1,0 +1,213 @@
+import { vi, expect } from 'vitest'
+import { join } from 'path'
+import { tmpdir } from 'node:os'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import TaskHours, { notWork } from '../app/utils/taskHours'
+
+vi.mock('electron-log/main.js', () => ({ default: { warn: vi.fn() } }))
+
+process.env.TZ = 'Europe/Amsterdam'
+
+const workspaceTitle = 'Dev Container: perception + Claude - object-detection'
+const workspaceEntry = 'VS Code · perception / object-detection'
+
+let dataFolder = null
+let focusLogPath = null
+let taskHoursPath = null
+
+beforeEach(async () => {
+  dataFolder = await mkdtemp(join(tmpdir(), 'stretchly-task-hours-'))
+  focusLogPath = join(dataFolder, 'focus.jsonl')
+  taskHoursPath = join(dataFolder, 'task-hours.json')
+  // No desktop entries, so app names fall back to the app ID.
+  process.env.XDG_DATA_HOME = join(dataFolder, 'data')
+  process.env.XDG_DATA_DIRS = join(dataFolder, 'data-dirs')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-10-20T12:00:00.000+02:00'))
+})
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await rm(dataFolder, { recursive: true, force: true })
+})
+
+async function writeFocusLog (lines) {
+  await writeFile(focusLogPath, lines.map(line => JSON.stringify(line)).join('\n') + '\n')
+}
+
+function focus (clock, windowId, appId, title) {
+  return { time: `2026-10-20T${clock}.000+02:00`, event: 'focus', window_id: windowId, app_id: appId, title }
+}
+
+function retitle (clock, windowId, appId, title) {
+  return { ...focus(clock, windowId, appId, title), event: 'title' }
+}
+
+function event (clock, name) {
+  return { time: `2026-10-20T${clock}.000+02:00`, event: name }
+}
+
+function taskHours () {
+  return new TaskHours({ filePath: taskHoursPath, focusLogPath })
+}
+
+function entryNamed (result, name) {
+  return result.entries.find(entry => entry.name === name)
+}
+
+function focusSecondsPerTask (result) {
+  return Object.fromEntries(result.tasks.map(task => [task.description, task.seconds]))
+}
+
+describe('the task-hours day result', () => {
+  it('lists Claude chats of a minute or more under their workspace and books a chat\'s time to its own task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      retitle('08:30:00', 1, 'code.desktop', `${workspaceTitle} - Claude Code`),
+      retitle('08:40:00', 1, 'code.desktop', `${workspaceTitle} - Fix…`),
+      retitle('08:50:00', 1, 'code.desktop', `${workspaceTitle} - Short lived chat`),
+      focus('08:50:30', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      event('09:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+
+    const result = module.dayResult()
+    expect(date).toBe('2026-10-20')
+    expect(entryNamed(result, workspaceEntry)).toMatchObject({
+      seconds: 3030,
+      task: tooling.id,
+      chats: [
+        { name: 'Active learning sampl…', seconds: 1800, task: analysis.id },
+        { name: 'Claude Code', seconds: 600, task: null },
+        { name: 'Fix…', seconds: 600, task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ 'Active learning analysis': 1800, Tooling: 1230 })
+  })
+
+  it('counts a file tab toward the chat last focused in the same window, and toward the workspace before any chat', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      retitle('08:20:00', 1, 'code.desktop', `${workspaceTitle} - ● sampler.py`),
+      // A second window on the same workspace has had no chat yet.
+      focus('08:40:00', 2, 'code.desktop', `${workspaceTitle} - README.md`),
+      event('09:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, workspaceEntry).chats).toEqual([
+      { name: 'Active learning sampl…', seconds: 1800, duration: '30m', task: analysis.id }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ 'Active learning analysis': 1800, Tooling: 1800 })
+  })
+
+  it('counts chats whose titles share their first 25 characters as one chat', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampler f…`),
+      retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampler for drones`),
+      event('08:20:00', 'lock')
+    ])
+    expect(entryNamed(taskHours().dayResult(), workspaceEntry).chats).toEqual([
+      { name: 'Active learning sampler f…', seconds: 1200, duration: '20m', task: null }
+    ])
+  })
+
+  it('books a site part to its own task, the rest of the site to the site\'s task, and Not work to no task', async () => {
+    const brave = (clock, title) => retitle(clock, 1, 'brave-browser.desktop', `${title} - Brave`)
+    await writeFocusLog([
+      focus('08:00:00', 1, 'brave-browser.desktop', 'Sprint | Jitsi Meet - Brave'),
+      brave('08:30:00', 'Brainstorm | Jitsi Meet'),
+      brave('08:50:00', 'Jitsi Meet'),
+      focus('08:52:00', 2, 'steam.desktop', 'Game'),
+      event('09:10:00', 'lock')
+    ])
+    const module = taskHours()
+    const meetings = module.createTask('Meetings')
+    const design = module.createTask('Design')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Brave · Jitsi', task: meetings.id })
+    module.assign({ date, entry: 'Brave · Jitsi', part: 'Brainstorm', task: design.id })
+    module.assign({ date, entry: 'steam', task: notWork })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Brave · Jitsi')).toMatchObject({
+      task: meetings.id,
+      parts: [
+        { name: 'Sprint', seconds: 1800, task: null },
+        { name: 'Brainstorm', seconds: 1200, task: design.id },
+        { name: 'other rooms', seconds: 120, task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1920, Design: 1200 })
+    expect(result.notWorkSeconds).toBe(1080)
+  })
+
+  it('takes a task marked done out of the open tasks and keeps its assignments', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('08:30:00', 'lock')
+    ])
+    const module = taskHours()
+    const finished = module.createTask('Finished task')
+    module.createTask('Unused finished task')
+    const open = module.createTask('Open task')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: finished.id })
+    module.markTaskDone(finished.id)
+    module.markTaskDone(finished.id + 1)
+
+    const result = module.dayResult()
+    expect(entryNamed(result, workspaceEntry).task).toBe(finished.id)
+    expect(result.tasks).toEqual([
+      { id: finished.id, description: 'Finished task', done: true, seconds: 1800, duration: '30m' },
+      { id: open.id, description: 'Open task', done: false, seconds: 0, duration: '0m' }
+    ])
+  })
+
+  it('reads back the same tasks and choices from the file, written whole through a temporary file', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      event('08:30:00', 'lock')
+    ])
+    const writer = taskHours()
+    const analysis = writer.createTask('Active learning analysis')
+    const tooling = writer.createTask('Tooling')
+    const { date } = writer.dayResult()
+    writer.assign({ date, entry: workspaceEntry, task: tooling.id })
+    writer.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+    writer.markTaskDone(tooling.id)
+
+    expect(taskHours().dayResult()).toEqual(writer.dayResult())
+    expect(taskHours().dayResult().tasks.map(task => task.description)).toEqual(['Active learning analysis', 'Tooling'])
+    expect(await readdir(dataFolder)).toEqual(['focus.jsonl', 'task-hours.json'])
+  })
+
+  it('clears a chat\'s choice so the chat goes back to its workspace\'s task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      event('08:30:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: null })
+
+    expect(focusSecondsPerTask(module.dayResult())).toEqual({ 'Active learning analysis': 0, Tooling: 1800 })
+  })
+})
