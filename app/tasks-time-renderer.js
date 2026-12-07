@@ -116,7 +116,8 @@ function drawCalls (result) {
   const list = document.getElementById('calls')
   list.replaceChildren()
   if (result.calls.length === 0) {
-    list.append(cell('No calls today outside the focus-only rooms.', 'empty'))
+    const when = result.isToday ? ' today' : ''
+    list.append(cell(`No calls${when} outside the focus-only rooms.`, 'empty'))
     return
   }
   for (const call of result.calls) {

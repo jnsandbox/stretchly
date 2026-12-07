@@ -168,7 +168,7 @@ export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
     container.append(
       cell('Start to End', 'name'), cell(dayTotal.spanDuration, 'duration'),
       cell('Left out', 'name'), cell(`− ${dayTotal.leftOutDuration}`, 'duration'),
-      cell('Not work', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
+      cell('Not work in working time', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
       cell('Working time', 'name', 'sum'), cell(dayTotal.workDuration, 'duration', 'sum')
     )
   }
