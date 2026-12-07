@@ -278,4 +278,31 @@ describe('long break window usage from the focus log', () => {
       usage: { warning: 'No window data since 09:12. Is the focus-log extension running?' }
     })
   })
+
+  it('lists usage rather than warning when stretchly restarted after the focus log\'s last line', async () => {
+    await writeLog([
+      ...startedAtEight,
+      { time: '2026-10-20T09:59:00.000+02:00', event: 'start', previous_run_ended_cleanly: true }
+    ])
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:20:00', 2, 'firefox.desktop', 'News')
+    ])
+    expect(longBreakWindowText({ logFilePath, focusLogPath, workStartedAt: new Date('2026-10-20T08:00:00.000+02:00').getTime() }))
+      .toEqual({
+        headline: '120 minutes since you started',
+        todayLine: 'Today: 2h 0m active · 0 breaks taken · 0 postponed',
+        usage: { entries: [{ name: 'Terminal', duration: '1h 20m' }, { name: 'firefox', duration: '40m' }] }
+      })
+  })
+
+  it('still warns across a restart when the focus log has nothing since work started', async () => {
+    await writeLog([
+      { time: '2026-10-20T07:00:00.000+02:00', event: 'start', previous_run_ended_cleanly: true },
+      { time: '2026-10-20T09:59:00.000+02:00', event: 'start', previous_run_ended_cleanly: true }
+    ])
+    await writeFocusLog([focus('07:30:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    expect(longBreakWindowText({ logFilePath, focusLogPath, workStartedAt: new Date('2026-10-20T08:00:00.000+02:00').getTime() }).usage)
+      .toEqual({ warning: 'No window data since 07:30. Is the focus-log extension running?' })
+  })
 })

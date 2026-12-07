@@ -67,7 +67,6 @@ function startOfToday () {
 // focusLogPath defaults to the focus-log extension's own log.
 export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt = null }) {
   const lines = parsedLines(logFilePath)
-  const sinceLastBreak = timeSinceLastBreak(lines)
   const sinceWorkOrBreak = timeSinceWorkOrBreak(lines, workStartedAt)
   const midnight = startOfToday()
   const todaysLines = lines.filter(line => lineTime(line) >= midnight)
@@ -75,8 +74,10 @@ export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt 
   const postponed = todaysLines.filter(line => line.event === breakLogEvents.postponed).length
   const breakCounts = `${countText(breaksTaken, 'break')} taken · ${postponed} postponed`
   const headline = sinceWorkOrBreak === null ? '' : sinceLastBreakText(sinceWorkOrBreak)
+  // Staleness counts from the headline's point too: a restart starts no new stretch of
+  // work, and the focus log writes nothing at a restart unless the focus changes.
   const usage = todaysFocusUsage({
-    focusLogPath, midnight, lastBreakEnded: sinceLastBreak === null ? null : sinceLastBreak.since
+    focusLogPath, midnight, lastBreakEnded: sinceWorkOrBreak === null ? null : sinceWorkOrBreak.since
   })
   if (usage.warning) return { headline, todayLine: `Today: ${breakCounts}`, usage: { warning: usage.warning } }
   return { headline, todayLine: `Today: ${usage.activeTime} active · ${breakCounts}`, usage: { entries: usage.entries } }
