@@ -124,6 +124,32 @@ describe('the task-hours day result', () => {
     ])
   })
 
+  it('keeps a chat\'s choice whether it was made under the cut-off or the full form of its title', async () => {
+    const cutOffTitle = 'Active learning sampler f…'
+    const fullTitle = 'Active learning sampler for drones'
+    const logWithChat = (chatTitle) => writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - ${chatTitle}`),
+      event('08:20:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+
+    await logWithChat(cutOffTitle)
+    module.assign({ date, entry: workspaceEntry, chat: cutOffTitle, task: analysis.id })
+    await logWithChat(fullTitle)
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+      { name: fullTitle, seconds: 1200, duration: '20m', task: analysis.id }
+    ])
+
+    module.assign({ date, entry: workspaceEntry, chat: fullTitle, task: tooling.id })
+    await logWithChat(cutOffTitle)
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+      { name: cutOffTitle, seconds: 1200, duration: '20m', task: tooling.id }
+    ])
+  })
+
   it('books a site part to its own task, the rest of the site to the site\'s task, and Not work to no task', async () => {
     const brave = (clock, title) => retitle(clock, 1, 'brave-browser.desktop', `${title} - Brave`)
     await writeFocusLog([

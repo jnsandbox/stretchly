@@ -6,8 +6,8 @@ import { lineTime, padded, parsedLogLine } from './logLines.js'
 
 // VS Code reports either app ID, depending on how it was installed.
 export const vsCodeAppIds = new Set(['code.desktop', 'com.microsoft.VSCode.desktop'])
-const sshLabelPrefix = 'SSH: '
-const devContainerLabelPrefix = 'Dev Container: '
+export const sshLabelPrefix = 'SSH: '
+export const devContainerLabelPrefix = 'Dev Container: '
 const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
 const sitePartSeconds = 5 * 60

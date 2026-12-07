@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import {
-  defaultFocusLogPath, durationText, entryName, focusStretches, listedEntries,
-  otherEntryName, readFocusLogSince, vsCodeAppIds
+  defaultFocusLogPath, devContainerLabelPrefix, durationText, entryName, focusStretches,
+  listedEntries, otherEntryName, readFocusLogSince, sshLabelPrefix, vsCodeAppIds
 } from './focusLogSummary.js'
 import { padded } from './logLines.js'
 
@@ -27,7 +27,7 @@ function dateKey (epochMilliseconds) {
 function vsCodeTab (title) {
   if (!title) return null
   const segments = title.split(' - ').filter(segment => segment !== '')
-  const isRemote = segments.length > 0 && (segments[0].startsWith('SSH: ') || segments[0].startsWith('Dev Container: '))
+  const isRemote = segments.length > 0 && (segments[0].startsWith(sshLabelPrefix) || segments[0].startsWith(devContainerLabelPrefix))
   const tab = segments.slice(isRemote ? 2 : 1).join(' - ').replace(/^● /, '').trim()
   return tab === '' ? null : tab
 }
@@ -113,7 +113,8 @@ export default class TaskHours {
     const assignments = day.assignments || (day.assignments = {})
     const entryAssignment = assignments[entry] || (assignments[entry] = { task: null, chats: {}, parts: {} })
     if (chat !== null) {
-      setOrClear(entryAssignment.chats, chat, task)
+      // Keyed like the chat itself, so a choice holds under the cut-off and the full title.
+      setOrClear(entryAssignment.chats, chatIdentity(chat), task)
     } else if (part !== null) {
       setOrClear(entryAssignment.parts, part, task)
     } else {
@@ -142,8 +143,8 @@ export default class TaskHours {
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= listedChatSeconds)
         .sort((first, second) => second.seconds - first.seconds)
-      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats))
-      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts))
+      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
+      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
       return entry
     })
 
@@ -178,8 +179,8 @@ function setOrClear (choices, name, task) {
   }
 }
 
-function childWithTask ({ name, seconds }, choices) {
-  return { name, seconds, duration: durationText(seconds), task: choices[name] ?? null }
+function childWithTask ({ name, seconds }, choices, choiceKey) {
+  return { name, seconds, duration: durationText(seconds), task: choices[choiceKey] ?? null }
 }
 
 function addSeconds (secondsPerTask, task, seconds) {
