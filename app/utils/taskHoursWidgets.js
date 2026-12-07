@@ -204,20 +204,15 @@ export function drawDayTotal (container, { dayTotal, tasks }, { withParts }) {
   }
 }
 
-// Without `pickers` each choice shows as text and every workspace's chats are listed: the
-// Long break window takes no input, so nothing in it can be picked or unfolded.
-export function drawUsage (usage, result, actions, { pickers = true } = {}) {
+export function drawUsage (usage, result, actions) {
   usage.replaceChildren()
   if (result.usageWarning !== null) {
     usage.append(cell(result.usageWarning, 'empty'))
     return
   }
-  const choiceCell = (currentTask, noChoiceLabel, where) => pickers
-    ? taskPicker(result.tasks, currentTask, noChoiceLabel, where, actions)
-    : cell(choiceText(result.tasks, currentTask, noChoiceLabel), 'choice')
   for (const entry of result.entries) {
     const children = entry.chats || entry.parts || []
-    const foldable = pickers && Boolean(entry.chats)
+    const foldable = Boolean(entry.chats)
     const unfolded = !foldable || unfoldedEntries.has(entry.name)
     const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
     if (foldable) {
@@ -225,32 +220,24 @@ export function drawUsage (usage, result, actions, { pickers = true } = {}) {
       nameCell.onclick = () => {
         if (unfoldedEntries.has(entry.name)) unfoldedEntries.delete(entry.name)
         else unfoldedEntries.add(entry.name)
-        drawUsage(usage, result, actions, { pickers })
+        drawUsage(usage, result, actions)
       }
     }
     // The Other line sums entries too short to pick a task for.
-    const choice = 'task' in entry ? choiceCell(entry.task, 'No task', { date: result.date, entry: entry.name }) : cell('', 'choice')
-    usage.append(nameCell, cell(entry.duration, 'duration'), choice)
+    const picker = 'task' in entry ? taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions) : cell('', 'picker')
+    usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
-      const where = entry.chats
+      const choice = entry.chats
         ? { date: result.date, entry: entry.name, chat: child.name }
         : { date: result.date, entry: entry.name, part: child.name }
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
-        choiceCell(child.task, entry.chats ? 'As workspace' : 'As site', where)
+        taskPicker(result.tasks, child.task, entry.chats ? 'As workspace' : 'As site', choice, actions)
       )
     }
   }
-}
-
-// What a task picker holding `currentTask` shows as selected.
-export function choiceText (tasks, currentTask, noChoiceLabel) {
-  if (currentTask === null) return noChoiceLabel
-  if (currentTask === notWork) return 'Not work'
-  const task = tasks.find(listed => listed.id === currentTask)
-  return task === undefined ? 'Unknown task' : task.description
 }
 
 // A done task stays in the picker that still holds it, so the choice shows as made.
