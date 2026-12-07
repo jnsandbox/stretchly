@@ -151,7 +151,7 @@ export function drawDayTotal (container, { dayTotal }, { withParts }) {
 export function drawUsage (usage, result, actions) {
   usage.replaceChildren()
   if (result.entries.length === 0) {
-    const when = result.nextDate === null ? 'today' : 'on this day'
+    const when = result.isToday ? 'today' : 'on this day'
     usage.append(cell(`No window data ${when}. Is the focus-log extension running?`, 'empty'))
     return
   }

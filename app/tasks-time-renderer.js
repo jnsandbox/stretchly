@@ -13,6 +13,7 @@ const actions = taskHoursActions({
     document.getElementById('day').textContent = `Tasks and time, ${result.date}`
     document.getElementById('day-incomplete').classList.toggle('hidden', !result.dayTotal.incomplete)
     drawDaySteps(result)
+    document.getElementById('usage-heading').textContent = result.isToday ? 'Today\'s usage' : 'Usage'
     drawStart(document.getElementById('start'), result, actions)
     drawEnd(document.getElementById('end'), result, actions)
     drawLeftOut(result)
@@ -22,7 +23,7 @@ const actions = taskHoursActions({
   }
 })
 
-function drawDaySteps ({ previousDate, nextDate }) {
+function drawDaySteps ({ isToday, previousDate, nextDate }) {
   const step = (date) => {
     shownDate = date
     addingLeftOut = false
@@ -31,9 +32,8 @@ function drawDaySteps ({ previousDate, nextDate }) {
   const previousButton = document.getElementById('previous-day')
   previousButton.onclick = () => step(previousDate)
   const nextButton = document.getElementById('next-day')
-  nextButton.disabled = nextDate === null
-  nextButton.onclick = () => { if (nextDate !== null) step(nextDate) }
-  document.getElementById('usage-heading').textContent = nextDate === null ? 'Today\'s usage' : 'Usage'
+  nextButton.disabled = isToday
+  nextButton.onclick = () => step(nextDate)
 }
 
 function cell (text, ...classNames) {

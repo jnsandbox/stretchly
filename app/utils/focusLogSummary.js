@@ -173,8 +173,8 @@ export function firstInputClock (lines, from) {
 }
 
 // Returns the stretches of focus in time order, each with its window, app, title, start
-// time and seconds. Lines before `from` only set the state: a stretch that starts before
-// midnight counts for the day before, even the part of it after midnight.
+// time and seconds. Lines before `from` only set the state, so a stretch that starts before
+// `from` is left out whole; the last stretch runs to `until`.
 export function focusStretches (lines, { from, until }) {
   const stretches = []
   const openAway = new Set()

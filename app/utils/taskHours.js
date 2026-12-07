@@ -15,30 +15,13 @@ const quarterHourSeconds = 15 * 60
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
 
-function startOfToday () {
-  const midnight = new Date(Date.now())
-  midnight.setHours(0, 0, 0, 0)
-  return midnight.getTime()
-}
-
-// Midnight starting a `YYYY-MM-DD` date, in local time.
-function startOfDate (date) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`"${date}" is not a date; give it as YYYY-MM-DD.`)
-  return timeOnDate(date, '00:00')
-}
-
-// The midnight a number of days from a date's, counted by calendar so a day with a clock
+// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, or on the date
+// `daysLater` from it, in local time. Days are counted by calendar, so a day with a clock
 // change still starts at midnight.
-function startOfDateAfter (date, days) {
-  const [year, month, day] = date.split('-').map(Number)
-  return new Date(year, month - 1, day + days).getTime()
-}
-
-// Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, in local time.
-function timeOnDate (date, clock) {
+function timeOnDate (date, clock, daysLater = 0) {
   const [year, month, day] = date.split('-').map(Number)
   const [hours, minutes] = clock.split(':').map(Number)
-  return new Date(year, month - 1, day, hours, minutes).getTime()
+  return new Date(year, month - 1, day + daysLater, hours, minutes).getTime()
 }
 
 function dateKey (epochMilliseconds) {
@@ -209,13 +192,19 @@ export default class TaskHours {
 
   // A day's entries with their chats and site parts, each with its focus seconds and the
   // task picked for it; each task's focus seconds and booked hours; Start, End, the
-  // left-out stretches and the day total they make. The day is today unless `date` names
-  // an earlier one as `YYYY-MM-DD`.
-  dayResult ({ date = dateKey(startOfToday()) } = {}) {
-    const midnight = startOfDate(date)
-    if (midnight > startOfToday()) throw new Error(`${date} is after today.`)
-    // An earlier day ends at its last midnight: focus and away spells still open then stop there.
-    const dayEnd = Math.min(Date.now(), startOfDateAfter(date, 1))
+  // left-out stretches and the day total they make. The day is today when `date` is null,
+  // else the earlier day it names as `YYYY-MM-DD`.
+  dayResult ({ date: requestedDate = null } = {}) {
+    // Read once, so a request running across midnight sees one today.
+    const now = Date.now()
+    const today = dateKey(now)
+    const date = requestedDate ?? today
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`"${date}" is not a date; give it as YYYY-MM-DD.`)
+    if (date > today) throw new Error(`${date} is after today.`)
+    const isToday = date === today
+    const midnight = timeOnDate(date, '00:00')
+    // An earlier day ends at the midnight that closes it: focus and away spells still open then stop there.
+    const dayEnd = isToday ? now : timeOnDate(date, '00:00', 1)
     const stored = this.read()
     const storedDay = stored.days[date] || {}
     const assignments = storedDay.assignments || {}
@@ -280,10 +269,10 @@ export default class TaskHours {
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
-    const previousDate = dateKey(startOfDateAfter(date, -1))
+    const previousDate = dateKey(timeOnDate(date, '00:00', -1))
     // The view never steps past today.
-    const nextDate = midnight === startOfToday() ? null : dateKey(startOfDateAfter(date, 1))
-    return { date, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
+    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
 }
 

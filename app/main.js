@@ -1694,8 +1694,8 @@ ipcMain.handle('show-debug', (event) => {
   ]
 })
 
-// No date means today.
-ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ date: date ?? undefined }))
+// A null date means today.
+ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ date }))
 
 ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
 
