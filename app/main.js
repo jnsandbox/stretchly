@@ -6,6 +6,7 @@ import {
 import { EventEmitter } from 'node:events'
 import { readFile, writeFile, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'path'
+import { writeFile as writeFileAsync } from 'node:fs/promises'
 import { resolveLocalImage } from './utils/imageResolver.js'
 import { fileURLToPath } from 'url'
 import i18next from 'i18next'
@@ -1733,6 +1734,22 @@ ipcMain.handle('task-hours-set-left-out', (event, choice) => taskHours.setLeftOu
 ipcMain.handle('task-hours-set-call-times', (event, choice) => taskHours.setCallTimes(choice))
 
 ipcMain.handle('task-hours-set-booked-hours', (event, choice) => taskHours.setBookedHours(choice))
+
+ipcMain.handle('task-hours-export-identity', () => ({ user: settings.get('hoursExportUser'), email: settings.get('hoursExportEmail') }))
+
+// User and Email are remembered for the next export. A cancelled save dialog writes nothing.
+ipcMain.handle('task-hours-export', async (event, { from, until, user, email }) => {
+  settings.set('hoursExportUser', user)
+  settings.set('hoursExportEmail', email)
+  const { csv, incompleteDays } = taskHours.hoursExport({ from, until, user, email })
+  const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+    defaultPath: join(app.getPath('downloads'), `hours-${from}-to-${until}.csv`),
+    filters: [{ name: 'CSV', extensions: ['csv'] }]
+  })
+  if (canceled || !filePath) return { filePath: null, incompleteDays }
+  await writeFileAsync(filePath, csv)
+  return { filePath, rowCount: csv.split('\r\n').length - 2, incompleteDays }
+})
 
 ipcMain.on('open-preferences', function (event) {
   createPreferencesWindow()

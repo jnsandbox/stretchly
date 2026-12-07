@@ -320,6 +320,27 @@ export default class TaskHours {
     return firstInput === null ? null : timeOnDate(today, firstInput)
   }
 
+  // Booked hours from `from` to `until`, both `YYYY-MM-DD`, as a CSV in the shape of Clockify's
+  // Detailed report, which is what the employer's Admin Center imports. Days after today are
+  // skipped. An incomplete day books nothing, so one with window data is named for the user to fix.
+  hoursExport ({ from, until, user, email }) {
+    const today = dateKey(Date.now())
+    const lastDate = until < today ? until : today
+    const lines = [clockifyHeader]
+    const incompleteDays = []
+    for (let date = from; date <= lastDate; date = dateKey(timeOnDate(date, '00:00', 1))) {
+      const day = this.dayResult({ date })
+      if (day.dayTotal.incomplete) {
+        if (day.entries.length > 0) incompleteDays.push(date)
+        continue
+      }
+      for (const task of day.tasks.filter(task => task.bookedHours > 0)) {
+        lines.push(clockifyRow({ date, description: task.description, hours: task.bookedHours, user, email }))
+      }
+    }
+    return { csv: lines.map(fields => fields.map(csvField).join(',') + '\r\n').join(''), incompleteDays }
+  }
+
   // Everything the windows show of a day: today when `date` is null, else the `YYYY-MM-DD` it names.
   dayResult ({ date: requestedDate = null } = {}) {
     // Read once, so a request running across midnight sees one today.
@@ -514,6 +535,26 @@ function typedQuarters (typed) {
     throw new Error(`"${typed}" is not a number of hours; type it like 2.5.`)
   }
   return Math.round(hours * quartersPerHour)
+}
+
+// Clockify's English Detailed report columns, in its order, so its importers take the file.
+const clockifyHeader = ['Project', 'Client', 'Description', 'Task', 'User', 'Group', 'Email', 'Tags', 'Billable',
+  'Start Date', 'Start Time', 'End Date', 'End Time', 'Duration (h)', 'Duration (decimal)',
+  'Billable Rate (USD)', 'Billable Amount (USD)', 'Date of creation']
+
+// The tracker reads hours per day, so the clock times are plainly made up: each entry runs from midnight.
+function clockifyRow ({ date, description, hours, user, email }) {
+  const [year, month, day] = date.split('-')
+  const clockifyDate = `${day}/${month}/${year}`
+  const minutes = Math.round(hours * 60)
+  const length = `${padded(Math.floor(minutes / 60))}:${padded(minutes % 60)}:00`
+  return ['', '', description, '', user, '', email, '', 'No',
+    clockifyDate, '00:00:00', clockifyDate, length, length, hours.toFixed(2),
+    '0.00', '0.00', clockifyDate]
+}
+
+function csvField (value) {
+  return `"${String(value).replaceAll('"', '""')}"`
 }
 
 function hoursOf (quarters) {

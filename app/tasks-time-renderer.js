@@ -153,7 +153,43 @@ function drawCalls (result) {
   }
 }
 
+// Defaults to the whole previous month, the one booked at the start of a month.
+function drawHoursExport () {
+  const now = new Date()
+  document.getElementById('export-from').value = localDateKey(new Date(now.getFullYear(), now.getMonth() - 1, 1))
+  document.getElementById('export-until').value = localDateKey(new Date(now.getFullYear(), now.getMonth(), 0))
+  window.taskHours.exportIdentity().then(({ user, email }) => {
+    document.getElementById('export-user').value = user
+    document.getElementById('export-email').value = email
+  })
+  const result = document.getElementById('export-result')
+  document.getElementById('export-button').onclick = async () => {
+    const from = document.getElementById('export-from').value
+    const until = document.getElementById('export-until').value
+    if (from === '' || until === '' || from > until) {
+      result.textContent = 'Give a From day on or before the To day.'
+      return
+    }
+    try {
+      const exported = await window.taskHours.exportHours({
+        from,
+        until,
+        user: document.getElementById('export-user').value.trim(),
+        email: document.getElementById('export-email').value.trim()
+      })
+      const written = exported.filePath === null ? 'Not exported.' : `Exported ${exported.rowCount} rows to ${exported.filePath}.`
+      const incomplete = exported.incompleteDays.length === 0
+        ? ''
+        : ` Left out, missing Start or End: ${exported.incompleteDays.join(', ')}.`
+      result.textContent = written + incomplete
+    } catch (error) {
+      result.textContent = `Could not export: ${error.message}`
+    }
+  }
+}
+
 window.onload = () => {
+  drawHoursExport()
   document.ondragover = event => event.preventDefault()
   document.ondrop = event => event.preventDefault()
   actions.redraw()
