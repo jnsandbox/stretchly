@@ -71,10 +71,10 @@ function applyAwayEvent (openAway, line) {
   return true
 }
 
-// The spells the user was idle, locked or suspended, merged where they overlap or touch.
-// An idle spell starts at the last input, before its idle line; a spell still open runs
-// until `until`.
-export function awaySpells (lines, until) {
+// The spells the user was away in any of `kinds`, by default idle, locked or suspended,
+// merged where they overlap or touch. An idle spell starts at the last input, before its
+// idle line; a spell still open runs until `until`.
+export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)) {
   const spells = []
   const openAway = new Set()
   let spellStart = null
@@ -86,17 +86,18 @@ export function awaySpells (lines, until) {
       spells.push(spell)
     }
   }
+  const isAway = () => kinds.some(kind => openAway.has(kind))
   for (const line of lines) {
-    const wasAway = openAway.size > 0
+    const wasAway = isAway()
     if (!applyAwayEvent(openAway, line)) continue
     const time = lineTime(line)
-    if (!wasAway && openAway.size > 0) {
+    if (!wasAway && isAway()) {
       spellStart = line.event === 'idle_start' ? time - idleDelayMilliseconds : time
-    } else if (wasAway && openAway.size === 0) {
+    } else if (wasAway && !isAway()) {
       addSpell({ from: spellStart, until: time })
     }
   }
-  if (openAway.size > 0) addSpell({ from: spellStart, until })
+  if (isAway()) addSpell({ from: spellStart, until })
   return spells
 }
 
@@ -302,6 +303,16 @@ export function sitePart (focusedWindow) {
 
 function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
+}
+
+const jitsiSite = braveSites.find(site => site.name === 'Jitsi')
+export const jitsiEntryName = braveSiteEntryName(jitsiSite)
+
+// The Jitsi room a window shows, named as its site part, or null for any other window.
+export function jitsiRoomOf (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId) return null
+  const pageTitle = bravePageTitle(focusedWindow.title)
+  return jitsiSite.matches(pageTitle) ? jitsiSite.partOf(pageTitle) : null
 }
 
 export function entryName (focusedWindow, desktopNames) {

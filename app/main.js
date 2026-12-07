@@ -357,7 +357,10 @@ async function initialize (isAppStart = true) {
     breakLog.recordStart()
   }
   if (!taskHours) {
-    taskHours = new TaskHours({ filePath: join(app.getPath('userData'), 'task-hours.json') })
+    taskHours = new TaskHours({
+      filePath: join(app.getPath('userData'), 'task-hours.json'),
+      focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
+    })
   }
   if (!breakPlanner) {
     breakPlanner = new BreaksPlanner(settings)
@@ -1708,6 +1711,8 @@ ipcMain.handle('task-hours-set-start', (event, choice) => taskHours.setStart(cho
 ipcMain.handle('task-hours-set-end', (event, choice) => taskHours.setEnd(choice))
 
 ipcMain.handle('task-hours-set-left-out', (event, choice) => taskHours.setLeftOut(choice))
+
+ipcMain.handle('task-hours-set-call-times', (event, choice) => taskHours.setCallTimes(choice))
 
 ipcMain.handle('task-hours-set-booked-hours', (event, choice) => taskHours.setBookedHours(choice))
 
