@@ -12,7 +12,8 @@ const completeTime = /^\s*\d{1,2}[:.]\d{2}\s*$/
 
 // Returns the window's `change`, which runs a change through the task-hours module and
 // redraws, and `redraw`, which draws a fresh day result and says whether it could load one.
-export function taskHoursActions ({ errorElement, draw }) {
+// `shownDate` gives the date to draw, or null for today.
+export function taskHoursActions ({ errorElement, draw, shownDate = () => null }) {
   const showError = (error) => {
     errorElement.textContent = `Could not save or load task hours: ${error.message}`
     errorElement.classList.remove('hidden')
@@ -30,7 +31,7 @@ export function taskHoursActions ({ errorElement, draw }) {
     redraw: async () => {
       let result
       try {
-        result = await window.taskHours.dayResult()
+        result = await window.taskHours.dayResult(shownDate())
       } catch (error) {
         showError(error)
         return false
@@ -150,7 +151,8 @@ export function drawDayTotal (container, { dayTotal }, { withParts }) {
 export function drawUsage (usage, result, actions) {
   usage.replaceChildren()
   if (result.entries.length === 0) {
-    usage.append(cell('No window data today. Is the focus-log extension running?', 'empty'))
+    const when = result.nextDate === null ? 'today' : 'on this day'
+    usage.append(cell(`No window data ${when}. Is the focus-log extension running?`, 'empty'))
     return
   }
   for (const entry of result.entries) {

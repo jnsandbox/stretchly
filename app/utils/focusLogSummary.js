@@ -103,11 +103,12 @@ export function awaySpells (lines, until) {
 // The log is never rotated, so it is read backwards, back to the last focus line before
 // `since`, which says which window had focus overnight, and back to the last start or end of
 // each kind of away spell before `since`, which say whether the user was away at `since`.
-export function readFocusLogSince (focusLogPath, since) {
+// Lines at or after `until` are left out, so an earlier day reads as it ended.
+export function readFocusLogSince (focusLogPath, since, until = Infinity) {
   const missing = { lines: [], lastLineTime: null }
   if (!existsSync(focusLogPath)) return missing
   try {
-    return readExistingFocusLogSince(focusLogPath, since)
+    return readExistingFocusLogSince(focusLogPath, since, until)
   } catch (error) {
     // The break window must still open, so an unreadable log reads as a missing one.
     log.warn(`Stretchly: cannot read focus log ${focusLogPath}: ${error.message}`)
@@ -115,7 +116,7 @@ export function readFocusLogSince (focusLogPath, since) {
   }
 }
 
-function readExistingFocusLogSince (focusLogPath, since) {
+function readExistingFocusLogSince (focusLogPath, since, until) {
   const chunkBytes = 65536
   const file = openSync(focusLogPath, 'r')
   try {
@@ -143,6 +144,7 @@ function readExistingFocusLogSince (focusLogPath, since) {
         const line = parsedLogLine(texts[index], `focus log line in ${focusLogPath}`)
         if (line === null) continue
         if (lastLineTime === null) lastLineTime = lineTime(line)
+        if (lineTime(line) >= until) continue
         linesNewestFirst.push(line)
         if (lineTime(line) < since) {
           if (line.event === 'focus') foundFocusBeforeSince = true

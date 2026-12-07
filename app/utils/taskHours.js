@@ -21,6 +21,19 @@ function startOfToday () {
   return midnight.getTime()
 }
 
+// Midnight starting a `YYYY-MM-DD` date, in local time.
+function startOfDate (date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`"${date}" is not a date; give it as YYYY-MM-DD.`)
+  return timeOnDate(date, '00:00')
+}
+
+// The midnight a number of days from a date's, counted by calendar so a day with a clock
+// change still starts at midnight.
+function startOfDateAfter (date, days) {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Date(year, month - 1, day + days).getTime()
+}
+
 // Epoch milliseconds of an `HH:MM` time of day on a `YYYY-MM-DD` date, in local time.
 function timeOnDate (date, clock) {
   const [year, month, day] = date.split('-').map(Number)
@@ -194,17 +207,20 @@ export default class TaskHours {
     this.write(stored)
   }
 
-  // Today's entries with their chats and site parts, each with its focus seconds and the
+  // A day's entries with their chats and site parts, each with its focus seconds and the
   // task picked for it; each task's focus seconds and booked hours; Start, End, the
-  // left-out stretches and the day total they make.
-  dayResult () {
-    const midnight = startOfToday()
-    const date = dateKey(midnight)
+  // left-out stretches and the day total they make. The day is today unless `date` names
+  // an earlier one as `YYYY-MM-DD`.
+  dayResult ({ date = dateKey(startOfToday()) } = {}) {
+    const midnight = startOfDate(date)
+    if (midnight > startOfToday()) throw new Error(`${date} is after today.`)
+    // An earlier day ends at its last midnight: focus and away spells still open then stop there.
+    const dayEnd = Math.min(Date.now(), startOfDateAfter(date, 1))
     const stored = this.read()
     const storedDay = stored.days[date] || {}
     const assignments = storedDay.assignments || {}
-    const { lines } = readFocusLogSince(this.focusLogPath, midnight)
-    const stretches = focusStretches(lines, { from: midnight, until: Date.now() })
+    const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
+    const stretches = focusStretches(lines, { from: midnight, until: dayEnd })
     const desktopNames = new Map()
     const entryNames = stretches.map(stretch => entryName(stretch, desktopNames))
     const chatTitles = chatPerStretch(stretches, entryNames)
@@ -231,7 +247,7 @@ export default class TaskHours {
     const complete = startTime !== null && endTime !== null && endTime > startTime
     const leftOutIntervals = storedDay.leftOut
       ? storedDay.leftOut.map(({ from, until }) => ({ from: timeOnDate(date, from), until: timeOnDate(date, until) }))
-      : complete ? proposedLeftOut(awaySpells(lines, Date.now()), startTime, endTime) : []
+      : complete ? proposedLeftOut(awaySpells(lines, dayEnd), startTime, endTime) : []
     const leftOut = {
       edited: Boolean(storedDay.leftOut),
       stretches: leftOutIntervals.map(({ from, until }) => {
@@ -264,7 +280,10 @@ export default class TaskHours {
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
     const firstInput = firstInputClock(lines, midnight)
-    return { date, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    const previousDate = dateKey(startOfDateAfter(date, -1))
+    // The view never steps past today.
+    const nextDate = midnight === startOfToday() ? null : dateKey(startOfDateAfter(date, 1))
+    return { date, previousDate, nextDate, start, end, firstInput, leftOut, dayTotal, entries, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
   }
 }
 
