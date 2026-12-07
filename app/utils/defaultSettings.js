@@ -78,5 +78,7 @@ export default {
   breakHealthMode: false,
   openAtLogin: false,
   focusOnlyJitsiRooms: ['Sprint'],
+  hoursExportUser: '',
+  hoursExportEmail: '',
   _migratedOpenAtLogin: false
 }

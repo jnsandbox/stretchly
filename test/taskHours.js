@@ -1062,3 +1062,51 @@ describe('the daily backup of the task-hours file', () => {
     expect(JSON.parse(await readFile(taskHoursPath, 'utf8')).tasks.map(task => task.description)).toEqual(['Report'])
   })
 })
+
+describe('the export for the hours tracker', () => {
+  const header = '"Project","Client","Description","Task","User","Group","Email","Tags","Billable","Start Date","Start Time","End Date","End Time","Duration (h)","Duration (decimal)","Billable Rate (USD)","Billable Amount (USD)","Date of creation"\r\n'
+
+  it('writes one Clockify detailed-report row per task with booked hours per day, oldest day first', async () => {
+    await writeFocusLog([
+      onDate('2026-10-16', focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`)),
+      onDate('2026-10-16', focus('10:15:00', 2, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-16', event('11:00:00', 'lock')),
+      onDate('2026-10-19', event('09:00:00', 'unlock')),
+      onDate('2026-10-19', focus('09:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', event('10:30:00', 'lock'))
+    ])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling "v2"', '2026-10-16')
+    const review = module.createTask('Review', '2026-10-16')
+    module.createTask('Nothing booked', '2026-10-16')
+    module.assign({ date: '2026-10-16', entry: workspaceEntry, task: tooling.id })
+    module.assign({ date: '2026-10-16', entry: 'Terminal', task: review.id })
+    module.assign({ date: '2026-10-19', entry: 'Terminal', task: review.id })
+    for (const [date, start, end] of [['2026-10-16', '08:00', '11:00'], ['2026-10-19', '09:00', '10:30']]) {
+      module.setStart({ date, start })
+      module.setEnd({ date, end })
+    }
+
+    const exported = module.hoursExport({ from: '2026-10-16', until: '2026-10-19', user: 'Ada Lovelace', email: 'ada@example.com' })
+
+    expect(exported.csv).toBe(header +
+      '"","","Tooling ""v2""","","Ada Lovelace","","ada@example.com","","No","16/10/2026","00:00:00","16/10/2026","02:15:00","02:15:00","2.25","0.00","0.00","16/10/2026"\r\n' +
+      '"","","Review","","Ada Lovelace","","ada@example.com","","No","16/10/2026","00:00:00","16/10/2026","00:45:00","00:45:00","0.75","0.00","0.00","16/10/2026"\r\n' +
+      '"","","Review","","Ada Lovelace","","ada@example.com","","No","19/10/2026","00:00:00","19/10/2026","01:30:00","01:30:00","1.50","0.00","0.00","19/10/2026"\r\n')
+    expect(exported.incompleteDays).toEqual([])
+  })
+
+  it('leaves out days without Start and End, naming those with window data, and stops at today', async () => {
+    await writeFocusLog([
+      onDate('2026-10-19', focus('09:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', event('10:30:00', 'lock'))
+    ])
+    const module = taskHours()
+    module.assign({ date: '2026-10-19', entry: 'Terminal', task: module.createTask('Review', '2026-10-19').id })
+
+    const exported = module.hoursExport({ from: '2026-10-18', until: '2026-10-31', user: '', email: '' })
+
+    expect(exported.csv).toBe(header)
+    expect(exported.incompleteDays).toEqual(['2026-10-19'])
+  })
+})
