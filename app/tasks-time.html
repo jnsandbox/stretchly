@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8">
+    <title>Tasks and time</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'">
+    <meta http-equiv="X-Content-Security-Policy" content="default-src 'self'; script-src 'self'">
+    <link rel="stylesheet" type="text/css" href="css/normalize.css">
+    <link rel="stylesheet" type="text/css" href="css/color-scheme.css">
+    <link rel="stylesheet" type="text/css" href="css/commons.css">
+    <link rel="stylesheet" type="text/css" href="css/tasks-time.css">
+  </head>
+  <body>
+    <div class="tasks-time">
+      <h1 id="day"></h1>
+      <p id="error" class="hidden"></p>
+      <h2>Focus time per task</h2>
+      <div id="task-totals"></div>
+      <h2>Today's usage</h2>
+      <div id="usage"></div>
+    </div>
+  </body>
+  <script type="module" src="./tasks-time-renderer.js"></script>
+</html>
