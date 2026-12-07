@@ -71,7 +71,7 @@ function drawLeftOut ({ date, leftOut }) {
     const removeButton = document.createElement('button')
     removeButton.textContent = 'Remove'
     removeButton.onclick = () => save(current.filter((other, otherIndex) => otherIndex !== index))
-    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(stretch.duration, 'duration'), removeButton)
+    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(leftOut.stretches[index].duration, 'duration'), removeButton)
   })
   if (addingLeftOut) {
     const fromField = timeField(null, () => saveWhenTyped())
