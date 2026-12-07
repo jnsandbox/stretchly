@@ -98,6 +98,95 @@ body.break-health-mode {
   padding-left: 30px;
 }
 
+/* The window takes no input, so nothing can be scrolled to: the content keeps inside its
+   grid row, which centring would otherwise overflow at both ends, and the usage list gives
+   up its last lines when the rest leaves too little room. */
+.breaks > .break-content {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+}
+
+.breaks > .break-content > * {
+  flex-shrink: 0;
+}
+
+.breaks > .break-content > .break-usage {
+  flex-shrink: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.break-task-hours {
+  font-size: 20px;
+  letter-spacing: 0.29px;
+  line-height: 30px;
+  margin-top: 30px;
+}
+
+.break-task-hours-error {
+  color: #FFFF00;
+}
+
+.break-start {
+  align-items: center;
+  column-gap: 16px;
+  display: flex;
+  justify-content: center;
+}
+
+.break-start .hint {
+  opacity: 0.75;
+}
+
+.break-task-totals {
+  column-gap: 40px;
+  display: grid;
+  grid-template-columns: auto auto auto auto;
+  justify-content: center;
+  margin-top: 10px;
+  text-align: left;
+}
+
+.break-task-totals .duration {
+  text-align: right;
+}
+
+.break-task-totals .empty {
+  grid-column: 1 / -1;
+  opacity: 0.75;
+  text-align: center;
+}
+
+.break-task-totals .done,
+.break-task-totals .heading {
+  opacity: 0.75;
+}
+
+.break-day-total {
+  column-gap: 40px;
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  margin-top: 10px;
+  text-align: left;
+}
+
+.break-day-total .duration {
+  text-align: right;
+}
+
+.break-day-total .sum {
+  font-weight: bold;
+}
+
+.break-day-total .empty {
+  grid-column: 1 / -1;
+  opacity: 0.75;
+  text-align: center;
+}
+
 .breaks > :nth-child(2) {
   font-size: 18px;
   letter-spacing: 0.26px;

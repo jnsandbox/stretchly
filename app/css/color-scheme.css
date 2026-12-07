@@ -25,6 +25,12 @@
     --select-option-bg: #FFFFFF;
 
     --appearance-border-color: #FFFFFF;
+
+    --field-bg: #FFFFFF;
+    --field-border-color: rgba(0,0,0,0.20);
+    --field-hover-border-color: rgba(0,0,0,0.38);
+    --button-hover-bg-color: #F4F4F4;
+    --focus-ring-color: #3B99FC;
   }
 }
 
@@ -55,5 +61,11 @@
     --select-option-bg: #616161;
 
     --appearance-border-color: #3A3A3A;
+
+    --field-bg: rgba(0,0,0,0.25);
+    --field-border-color: rgba(255,255,255,0.16);
+    --field-hover-border-color: rgba(255,255,255,0.32);
+    --button-hover-bg-color: rgba(255,255,255,0.32);
+    --focus-ring-color: #4C9AFF;
   }
 }

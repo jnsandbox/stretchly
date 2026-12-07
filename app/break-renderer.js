@@ -1,6 +1,7 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
+import { drawDayTotal, drawStart, drawTaskTotals, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
 // Window titles are shown as text, never as markup.
@@ -15,6 +16,20 @@ function showUsage (usageElement, usage) {
     appendUsageRow(usageElement, entry, false)
     for (const part of entry.parts || []) appendUsageRow(usageElement, part, true)
   }
+}
+
+// When the task-hours file cannot be read, the window leaves Start and the task totals out.
+async function showTaskHours () {
+  const actions = taskHoursActions({
+    errorElement: document.querySelector('.break-task-hours-error'),
+    draw: (result) => {
+      document.querySelector('.break-task-hours').classList.remove('hidden')
+      drawStart(document.querySelector('.break-start'), result, actions, { typing: false })
+      drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { editable: false })
+      drawDayTotal(document.querySelector('.break-day-total'), result, { withParts: false })
+    }
+  })
+  await actions.redraw()
 }
 
 function appendUsageRow (usageElement, { name, duration }, isPart) {
@@ -60,6 +75,7 @@ window.onload = async (event) => {
   document.querySelector('.break-idea').innerHTML = window.breaks.sanitizeIdea(idea[0])
   document.querySelector('.break-text').innerHTML = window.breaks.sanitizeIdea(idea[1])
 
+  await showTaskHours()
   showUsage(document.querySelector('.break-usage'), usage)
 
   document.querySelectorAll('.break-idea a, .break-text a').forEach(a => {

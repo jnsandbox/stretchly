@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8">
+    <title>Tasks and time</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'">
+    <meta http-equiv="X-Content-Security-Policy" content="default-src 'self'; script-src 'self'">
+    <link rel="stylesheet" type="text/css" href="css/normalize.css">
+    <link rel="stylesheet" type="text/css" href="css/color-scheme.css">
+    <link rel="stylesheet" type="text/css" href="css/commons.css">
+    <link rel="stylesheet" type="text/css" href="css/tasks-time.css">
+  </head>
+  <body>
+    <div class="tasks-time">
+      <div class="day-heading">
+        <button id="previous-day">Previous day</button>
+        <h1 id="day"></h1>
+        <span id="day-incomplete" class="incomplete hidden">incomplete</span>
+        <input id="day-picker" type="date" title="Go to a day">
+        <button id="next-day">Next day</button>
+      </div>
+      <p id="saving-note" class="note"></p>
+      <p id="error" class="hidden"></p>
+      <div id="start"></div>
+      <div id="end"></div>
+      <h2>Left out</h2>
+      <div id="left-out"></div>
+      <h2>Calls</h2>
+      <div id="calls"></div>
+      <h2>Day total</h2>
+      <div id="day-total"></div>
+      <h2>Tasks</h2>
+      <div id="task-totals"></div>
+      <h2 id="usage-heading">Today's usage</h2>
+      <div id="usage"></div>
+    </div>
+    <span id="saved" class="saved" role="status"></span>
+  </body>
+  <script type="module" src="./tasks-time-renderer.js"></script>
+</html>

@@ -99,6 +99,21 @@ function exposeStretchly () {
   })
 }
 
+function exposeTaskHours () {
+  contextBridge.exposeInMainWorld('taskHours', {
+    dayResult: (date) => ipcRenderer.invoke('task-hours-day-result', date),
+    filePath: () => ipcRenderer.invoke('task-hours-file-path'),
+    assign: (choice) => ipcRenderer.invoke('task-hours-assign', choice),
+    createTask: (description, date) => ipcRenderer.invoke('task-hours-create-task', description, date),
+    markTaskDone: (taskId) => ipcRenderer.invoke('task-hours-mark-task-done', taskId),
+    setStart: (choice) => ipcRenderer.invoke('task-hours-set-start', choice),
+    setEnd: (choice) => ipcRenderer.invoke('task-hours-set-end', choice),
+    setLeftOut: (choice) => ipcRenderer.invoke('task-hours-set-left-out', choice),
+    setCallTimes: (choice) => ipcRenderer.invoke('task-hours-set-call-times', choice),
+    setBookedHours: (choice) => ipcRenderer.invoke('task-hours-set-booked-hours', choice)
+  })
+}
+
 function exposeUtils () {
   const i18n = {
     t: (key, options) => ipcRenderer.invoke('i18next-translate', key, options)
@@ -131,5 +146,6 @@ export {
   exposeSettings,
   exposeStretchly,
   exposeRuntime,
+  exposeTaskHours,
   exposeUtils
 }

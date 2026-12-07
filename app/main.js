@@ -33,6 +33,7 @@ import DisplayManager from './utils/displayManager.js'
 import BreakLog from './utils/breakLog.js'
 import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
+import TaskHours from './utils/taskHours.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -75,6 +76,7 @@ nativeTheme.on('updated', function theThemeHasChanged () {
 let microbreakIdeas
 let breakPlanner
 let breakLog = null
+let taskHours = null
 let appIcon = null
 let autostartManager = null
 let displayManager = null
@@ -86,6 +88,7 @@ let welcomeWin = null
 let contributorPreferencesWin = null
 let syncPreferencesWin = null
 let myStretchlyWin = null
+let tasksAndTimeWin = null
 let settings
 let awayBreaks = null
 let nextIdea = null
@@ -352,6 +355,13 @@ async function initialize (isAppStart = true) {
   if (!breakLog) {
     breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
     breakLog.recordStart()
+  }
+  if (!taskHours) {
+    taskHours = new TaskHours({
+      filePath: join(app.getPath('userData'), 'task-hours.json'),
+      backupFolder: join(app.getPath('home'), '.local', 'share', 'Stretchly', 'task-hours-backups'),
+      focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
+    })
   }
   if (!breakPlanner) {
     breakPlanner = new BreaksPlanner(settings)
@@ -726,12 +736,23 @@ function startMicrobreakNotification () {
   updateTray()
 }
 
+// A broken task-hours file must not keep a break from showing, so it reads as no start known.
+function workStartedToday () {
+  try {
+    return taskHours.workStartedAt()
+  } catch (error) {
+    log.warn(`Stretchly: cannot tell when work started today: ${error.message}`)
+    return null
+  }
+}
+
 function startBreakNotification () {
   const leadMilliseconds = settings.get('breakNotificationInterval')
   showNotification(longBreakWarning({
     leadMilliseconds,
     secondsText: i18next.t('main.breakIn', { seconds: leadMilliseconds / 1000 }),
-    logFilePath: breakLog.logFilePath
+    logFilePath: breakLog.logFilePath,
+    workStartedAt: workStartedToday()
   }))
   log.info('Stretchly: showing Long break notification')
   breakPlanner.nextBreakAfterNotification()
@@ -948,7 +969,7 @@ function startBreak ({ startedEarly = false } = {}) {
   breakWins = []
   breakLog.noteBreakShown({ breakType: 'long', startedEarly })
 
-  const { headline, todayLine, usage } = longBreakWindowText({ logFilePath: breakLog.logFilePath })
+  const { headline, todayLine, usage } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday() })
   const windowText = [headline, todayLine]
   const idea = nextIdea ? (nextIdea.map((val, index) => val || windowText[index])) : windowText
   nextIdea = null
@@ -1006,6 +1027,8 @@ function startBreak ({ startedEarly = false } = {}) {
       ...getBlurredBackgroundWindowOptions(),
       backgroundColor: calculateBackgroundColor(settings.get('mainColor')),
       skipTaskbar: !showBreaksAsRegularWindows,
+      // GNOME on X11 places a focusable break window on the first screen whatever its x and y,
+      // so the break window takes no typing and Tasks and time keeps it.
       focusable: showBreaksAsRegularWindows,
       alwaysOnTop: !showBreaksAsRegularWindows,
       hasShadow: false,
@@ -1029,6 +1052,9 @@ function startBreak ({ startedEarly = false } = {}) {
     }
 
     let breakWinLocal = new BrowserWindow(windowOptions)
+    // The default menu's shortcuts, reload and developer tools among them, would work once
+    // the window has focus, and strict mode guards neither.
+    breakWinLocal.removeMenu()
     // seems to help with multiple-displays problems
     breakWinLocal.setSize(windowOptions.width, windowOptions.height)
 
@@ -1324,6 +1350,39 @@ function createPreferencesWindow () {
   })
 }
 
+function createTasksAndTimeWindow () {
+  if (tasksAndTimeWin) {
+    tasksAndTimeWin.show()
+    return
+  }
+  const modalPath = 'file://' + join(__dirname, '/tasks-time.html')
+  const maxHeight = screen
+    .getDisplayNearestPoint(screen.getCursorScreenPoint())
+    .workAreaSize.height * 0.9
+  tasksAndTimeWin = new BrowserWindow({
+    autoHideMenuBar: true,
+    show: false,
+    icon: windowIconPath(),
+    width: 760,
+    height: Math.min(720, Math.round(maxHeight)),
+    x: displayManager.getDisplayX(-1, 760),
+    y: displayManager.getDisplayY(-1, 720),
+    backgroundColor: '#EDEDED',
+    webPreferences: {
+      preload: join(__dirname, './tasks-time-preload.mjs'),
+      sandbox: false
+    }
+  })
+  tasksAndTimeWin.webContents.loadURL(modalPath)
+  tasksAndTimeWin.once('ready-to-show', () => {
+    tasksAndTimeWin.center()
+    tasksAndTimeWin.show()
+  })
+  tasksAndTimeWin.once('closed', () => {
+    tasksAndTimeWin = null
+  })
+}
+
 function updateTray () {
   if (process.platform === 'darwin') {
     if (app.dock.isVisible) {
@@ -1449,6 +1508,11 @@ function getTrayMenuTemplate () {
 
   trayMenu.push({
     type: 'separator'
+  }, {
+    label: i18next.t('main.tasksAndTime'),
+    click: function () {
+      createTasksAndTimeWindow()
+    }
   }, {
     label: i18next.t('main.preferences'),
     click: function () {
@@ -1644,6 +1708,31 @@ ipcMain.handle('show-debug', (event) => {
     imagesFolder
   ]
 })
+
+// Shown with the home folder as `~`, the way the README names the config folder.
+ipcMain.handle('task-hours-file-path', () => {
+  const home = app.getPath('home')
+  return taskHours.filePath.startsWith(home) ? `~${taskHours.filePath.slice(home.length)}` : taskHours.filePath
+})
+
+// A null date means today.
+ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ date }))
+
+ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
+
+ipcMain.handle('task-hours-create-task', (event, description, date) => taskHours.createTask(description, date))
+
+ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTaskDone(taskId))
+
+ipcMain.handle('task-hours-set-start', (event, choice) => taskHours.setStart(choice))
+
+ipcMain.handle('task-hours-set-end', (event, choice) => taskHours.setEnd(choice))
+
+ipcMain.handle('task-hours-set-left-out', (event, choice) => taskHours.setLeftOut(choice))
+
+ipcMain.handle('task-hours-set-call-times', (event, choice) => taskHours.setCallTimes(choice))
+
+ipcMain.handle('task-hours-set-booked-hours', (event, choice) => taskHours.setBookedHours(choice))
 
 ipcMain.on('open-preferences', function (event) {
   createPreferencesWindow()

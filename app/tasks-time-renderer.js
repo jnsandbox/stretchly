@@ -1,0 +1,165 @@
+import './platform.js'
+import { cell, drawDayTotal, drawEnd, drawStart, drawTaskTotals, drawUsage, taskHoursActions, taskPicker } from './utils/taskHoursWidgets.js'
+
+// A left-out stretch being added, shown until both its times are typed.
+let addingLeftOut = false
+// The earlier day stepped to, or null for today.
+let shownDate = null
+
+const actions = taskHoursActions({
+  errorElement: document.getElementById('error'),
+  savedElement: document.getElementById('saved'),
+  shownDate: () => shownDate,
+  draw: (result) => {
+    document.getElementById('day').textContent = `Tasks and time, ${result.date}`
+    document.getElementById('day-incomplete').classList.toggle('hidden', !result.dayTotal.incomplete)
+    drawDaySteps(result)
+    document.getElementById('usage-heading').textContent = result.isToday ? 'Today\'s usage' : 'Usage'
+    drawStart(document.getElementById('start'), result, actions)
+    drawEnd(document.getElementById('end'), result, actions)
+    drawLeftOut(result)
+    drawCalls(result)
+    drawDayTotal(document.getElementById('day-total'), result, { withParts: true })
+    drawTaskTotals(document.getElementById('task-totals'), result, actions, { editable: true })
+    drawUsage(document.getElementById('usage'), result, actions)
+  }
+})
+
+function localDateKey (moment) {
+  const padded = (number) => String(number).padStart(2, '0')
+  return `${moment.getFullYear()}-${padded(moment.getMonth() + 1)}-${padded(moment.getDate())}`
+}
+
+function drawDaySteps ({ date, isToday, previousDate, nextDate }) {
+  const step = (date) => {
+    shownDate = date
+    addingLeftOut = false
+    actions.redraw()
+  }
+  const previousButton = document.getElementById('previous-day')
+  previousButton.onclick = () => step(previousDate)
+  const nextButton = document.getElementById('next-day')
+  nextButton.disabled = isToday
+  nextButton.onclick = () => step(nextDate)
+  const dayPicker = document.getElementById('day-picker')
+  dayPicker.value = date
+  dayPicker.max = localDateKey(new Date())
+  // A year typed digit by digit passes through years like 0002 and 0202, which are not loaded.
+  dayPicker.onchange = () => {
+    const picked = dayPicker.value
+    if (picked === '' || picked > dayPicker.max || Number(picked.slice(0, 4)) < 1000) return
+    step(picked)
+  }
+  // A date left half typed or past today goes back to the day shown.
+  dayPicker.onblur = () => { dayPicker.value = date }
+}
+
+// Saved on Enter or on leaving the field: a time field holds a valid time after the first
+// minute digit, so saving on each change would redraw under the cursor.
+function timeField (value, onChange) {
+  const field = document.createElement('input')
+  field.type = 'time'
+  field.value = value || ''
+  let saved = field.value
+  const commit = () => {
+    if (field.value === saved) return
+    saved = field.value
+    onChange(field.value === '' ? null : field.value)
+  }
+  field.onblur = commit
+  field.onkeydown = (event) => { if (event.key === 'Enter') commit() }
+  return field
+}
+
+function drawLeftOut ({ date, leftOut }) {
+  const list = document.getElementById('left-out')
+  list.replaceChildren()
+  const save = (stretches) => {
+    addingLeftOut = false
+    actions.change(() => window.taskHours.setLeftOut({ date, stretches }))
+  }
+  const current = leftOut.stretches.map(({ from, until }) => ({ from, until }))
+  current.forEach((stretch, index) => {
+    const changed = (key) => (value) => {
+      if (value === null) return
+      save(current.map((other, otherIndex) => otherIndex === index ? { ...other, [key]: value } : other))
+    }
+    const removeButton = document.createElement('button')
+    removeButton.textContent = 'Remove'
+    removeButton.onclick = () => save(current.filter((other, otherIndex) => otherIndex !== index))
+    list.append(timeField(stretch.from, changed('from')), timeField(stretch.until, changed('until')), cell(leftOut.stretches[index].duration, 'duration'), removeButton)
+  })
+  if (addingLeftOut) {
+    const fromField = timeField(null, () => saveWhenTyped())
+    const untilField = timeField(null, () => saveWhenTyped())
+    const saveWhenTyped = () => {
+      if (fromField.value === '' || untilField.value === '') return
+      save([...current, { from: fromField.value, until: untilField.value }])
+    }
+    list.append(fromField, untilField, cell('', 'duration'), cell('', 'done'))
+  } else if (current.length === 0) {
+    list.append(cell(leftOut.edited ? 'Nothing left out.' : 'No away spell of 30 minutes or more between Start and End.', 'empty'))
+  }
+  const buttons = document.createElement('div')
+  buttons.classList.add('actions')
+  const addButton = document.createElement('button')
+  addButton.textContent = 'Add stretch'
+  addButton.onclick = () => {
+    addingLeftOut = true
+    drawLeftOut({ date, leftOut })
+  }
+  buttons.append(addButton)
+  if (leftOut.edited) {
+    const proposalButton = document.createElement('button')
+    proposalButton.textContent = 'Use the proposal from the log'
+    proposalButton.onclick = () => save(null)
+    buttons.append(proposalButton)
+  } else {
+    buttons.append(cell('Proposed from the log', 'note'))
+  }
+  list.append(buttons)
+}
+
+// Each call with its start and end, and the task its whole time is booked to, which is
+// its room's choice in the usage list.
+function drawCalls (result) {
+  const list = document.getElementById('calls')
+  list.replaceChildren()
+  if (result.calls.length === 0) {
+    const when = result.isToday ? ' today' : ''
+    list.append(cell(`No calls${when} outside the focus-only rooms.`, 'empty'))
+    return
+  }
+  for (const call of result.calls) {
+    // A time left as proposed is stored as null, so it keeps following the log.
+    const save = (times) => {
+      const start = times.start === call.proposed.start ? null : times.start
+      const end = times.end === call.proposed.end ? null : times.end
+      actions.change(() => window.taskHours.setCallTimes({ date: result.date, call: call.name, start, end }))
+    }
+    const shown = { start: call.start, end: call.end }
+    const where = { date: result.date, entry: call.entry, part: call.name }
+    const proposal = document.createElement('button')
+    proposal.textContent = 'Use the proposal'
+    proposal.onclick = () => save({ start: null, end: null })
+    list.append(
+      cell(call.name, 'name'),
+      timeField(call.start, (start) => save({ ...shown, start })),
+      timeField(call.end, (end) => save({ ...shown, end })),
+      cell(call.duration, 'duration'),
+      taskPicker(result.tasks, call.task, 'No task', where, actions),
+      call.edited ? proposal : cell(`proposed ${call.proposed.start} to ${call.proposed.end}`, 'note')
+    )
+  }
+}
+
+window.onload = () => {
+  document.ondragover = event => event.preventDefault()
+  document.ondrop = event => event.preventDefault()
+  actions.redraw()
+  window.taskHours.filePath().then((filePath) => {
+    document.getElementById('saving-note').textContent = `Every change is saved as you make it, to ${filePath}.`
+  })
+  // Focus time keeps growing while the window is open, so coming back to it redraws.
+  window.addEventListener('focus', actions.redraw)
+}

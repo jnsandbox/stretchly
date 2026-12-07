@@ -19,9 +19,9 @@ function parsedLines (logFilePath) {
   })
 }
 
-function elapsedSince (line, sinceStart) {
-  const since = lineTime(line)
-  return { since, minutes: Math.floor((Date.now() - since) / 60000), sinceStart }
+// A line stamped later than now (a clock set back) counts as just now.
+function elapsedSince (since, sinceStart) {
+  return { since, minutes: Math.max(0, Math.floor((Date.now() - since) / 60000)), sinceStart }
 }
 
 function countText (count, singularNoun) {
@@ -39,10 +39,20 @@ function isRealBreak (line) {
 function timeSinceLastBreak (lines) {
   for (let index = lines.length - 1; index >= 0; index--) {
     const line = lines[index]
-    if (isRealBreak(line)) return elapsedSince(line, false)
-    if (line.event === breakLogEvents.start) return elapsedSince(line, true)
+    if (isRealBreak(line)) return elapsedSince(lineTime(line), false)
+    if (line.event === breakLogEvents.start) return elapsedSince(lineTime(line), true)
   }
   return null
+}
+
+// What the headline counts from: the last real break since work started today, else when
+// work started, so a restart of stretchly never resets it. workStartedAt is epoch
+// milliseconds or null; without it, or with one later than now, which cannot be when work
+// started, this falls back to the last break or this run's start.
+function timeSinceWorkOrBreak (lines, workStartedAt) {
+  if (workStartedAt === null || workStartedAt > Date.now()) return timeSinceLastBreak(lines)
+  const lastBreak = lines.findLast(line => isRealBreak(line) && lineTime(line) >= workStartedAt)
+  return lastBreak ? elapsedSince(lineTime(lastBreak), false) : elapsedSince(workStartedAt, true)
 }
 
 function sinceLastBreakText ({ minutes, sinceStart }) {
@@ -57,28 +67,30 @@ function startOfToday () {
 
 // The counts read every line since local midnight, so a restart of stretchly keeps them.
 // focusLogPath defaults to the focus-log extension's own log.
-export function longBreakWindowText ({ logFilePath, focusLogPath }) {
+export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt = null }) {
   const lines = parsedLines(logFilePath)
-  const sinceLastBreak = timeSinceLastBreak(lines)
+  const sinceWorkOrBreak = timeSinceWorkOrBreak(lines, workStartedAt)
   const midnight = startOfToday()
   const todaysLines = lines.filter(line => lineTime(line) >= midnight)
   const breaksTaken = todaysLines.filter(isRealBreak).length
   const postponed = todaysLines.filter(line => line.event === breakLogEvents.postponed).length
   const breakCounts = `${countText(breaksTaken, 'break')} taken · ${postponed} postponed`
-  const headline = sinceLastBreak === null ? '' : sinceLastBreakText(sinceLastBreak)
+  const headline = sinceWorkOrBreak === null ? '' : sinceLastBreakText(sinceWorkOrBreak)
+  // Staleness counts from the headline's point too: a restart starts no new stretch of
+  // work, and the focus log writes nothing at a restart unless the focus changes.
   const usage = todaysFocusUsage({
-    focusLogPath, midnight, lastBreakEnded: sinceLastBreak === null ? null : sinceLastBreak.since
+    focusLogPath, midnight, lastBreakEnded: sinceWorkOrBreak === null ? null : sinceWorkOrBreak.since
   })
   if (usage.warning) return { headline, todayLine: `Today: ${breakCounts}`, usage: { warning: usage.warning } }
   return { headline, todayLine: `Today: ${usage.activeTime} active · ${breakCounts}`, usage: { entries: usage.entries } }
 }
 
 // secondsText is stretchly's own lead-time text, kept when the lead time is not whole minutes.
-export function longBreakWarning ({ leadMilliseconds, secondsText, logFilePath }) {
+export function longBreakWarning ({ leadMilliseconds, secondsText, logFilePath, workStartedAt = null }) {
   const firstSentence = leadMilliseconds > 0 && leadMilliseconds % 60000 === 0
     ? `Long break in ${countText(leadMilliseconds / 60000, 'minute')}.`
     : `${secondsText}.`
-  const sinceLastBreak = timeSinceLastBreak(parsedLines(logFilePath))
-  if (sinceLastBreak === null) return firstSentence
-  return `${firstSentence} ${sinceLastBreakText(sinceLastBreak)}.`
+  const sinceWorkOrBreak = timeSinceWorkOrBreak(parsedLines(logFilePath), workStartedAt)
+  if (sinceWorkOrBreak === null) return firstSentence
+  return `${firstSentence} ${sinceLastBreakText(sinceWorkOrBreak)}.`
 }

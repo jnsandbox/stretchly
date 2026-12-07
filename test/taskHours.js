@@ -1,0 +1,1062 @@
+import { vi, expect } from 'vitest'
+import { join } from 'path'
+import { tmpdir } from 'node:os'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import TaskHours, { notWork } from '../app/utils/taskHours'
+
+vi.mock('electron-log/main.js', () => ({ default: { warn: vi.fn() } }))
+
+process.env.TZ = 'Europe/Amsterdam'
+
+const workspaceTitle = 'Dev Container: perception + Claude - object-detection'
+const workspaceEntry = 'VS Code · perception / object-detection'
+
+let dataFolder = null
+let focusLogPath = null
+let taskHoursPath = null
+
+beforeEach(async () => {
+  dataFolder = await mkdtemp(join(tmpdir(), 'stretchly-task-hours-'))
+  focusLogPath = join(dataFolder, 'focus.jsonl')
+  taskHoursPath = join(dataFolder, 'task-hours.json')
+  // No desktop entries, so app names fall back to the app ID.
+  process.env.XDG_DATA_HOME = join(dataFolder, 'data')
+  process.env.XDG_DATA_DIRS = join(dataFolder, 'data-dirs')
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-10-20T12:00:00.000+02:00'))
+})
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await rm(dataFolder, { recursive: true, force: true })
+})
+
+async function writeFocusLog (lines) {
+  await writeFile(focusLogPath, lines.map(line => JSON.stringify(line)).join('\n') + '\n')
+}
+
+function focus (clock, windowId, appId, title) {
+  return { time: `2026-10-20T${clock}.000+02:00`, event: 'focus', window_id: windowId, app_id: appId, title }
+}
+
+function retitle (clock, windowId, appId, title) {
+  return { ...focus(clock, windowId, appId, title), event: 'title' }
+}
+
+function event (clock, name) {
+  return { time: `2026-10-20T${clock}.000+02:00`, event: name }
+}
+
+function taskHours () {
+  return new TaskHours({ filePath: taskHoursPath, focusLogPath })
+}
+
+function entryNamed (result, name) {
+  return result.entries.find(entry => entry.name === name)
+}
+
+function focusSecondsPerTask (result) {
+  return Object.fromEntries(result.tasks.map(task => [task.description, task.seconds]))
+}
+
+describe('the task-hours day result', () => {
+  it('lists Claude chats of a minute or more under their workspace and books a chat\'s time to its own task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      retitle('08:30:00', 1, 'code.desktop', `${workspaceTitle} - Claude Code`),
+      retitle('08:40:00', 1, 'code.desktop', `${workspaceTitle} - Fix…`),
+      retitle('08:50:00', 1, 'code.desktop', `${workspaceTitle} - Short lived chat`),
+      focus('08:50:30', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      event('09:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+
+    const result = module.dayResult()
+    expect(date).toBe('2026-10-20')
+    expect(entryNamed(result, workspaceEntry)).toMatchObject({
+      seconds: 3030,
+      task: tooling.id,
+      chats: [
+        { name: 'Active learning sampl…', seconds: 1800, task: analysis.id },
+        { name: 'Claude Code', seconds: 600, task: null },
+        { name: 'Fix…', seconds: 600, task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ 'Active learning analysis': 1800, Tooling: 1230 })
+  })
+
+  it('counts a file tab toward the chat last focused in the same window, and toward the workspace before any chat', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      retitle('08:20:00', 1, 'code.desktop', `${workspaceTitle} - ● sampler.py`),
+      // A second window on the same workspace has had no chat yet.
+      focus('08:40:00', 2, 'code.desktop', `${workspaceTitle} - README.md`),
+      event('09:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, workspaceEntry).chats).toEqual([
+      { name: 'Active learning sampl…', seconds: 1800, duration: '30m', task: analysis.id }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ 'Active learning analysis': 1800, Tooling: 1800 })
+  })
+
+  it('counts chats whose titles share their first 25 characters as one chat', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampler f…`),
+      retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampler for drones`),
+      event('08:20:00', 'lock')
+    ])
+    expect(entryNamed(taskHours().dayResult(), workspaceEntry).chats).toEqual([
+      { name: 'Active learning sampler f…', seconds: 1200, duration: '20m', task: null }
+    ])
+  })
+
+  it('keeps a chat\'s choice whether it was made under the cut-off or the full form of its title', async () => {
+    const cutOffTitle = 'Active learning sampler f…'
+    const fullTitle = 'Active learning sampler for drones'
+    const logWithChat = (chatTitle) => writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - ${chatTitle}`),
+      event('08:20:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+
+    await logWithChat(cutOffTitle)
+    module.assign({ date, entry: workspaceEntry, chat: cutOffTitle, task: analysis.id })
+    await logWithChat(fullTitle)
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+      { name: fullTitle, seconds: 1200, duration: '20m', task: analysis.id }
+    ])
+
+    module.assign({ date, entry: workspaceEntry, chat: fullTitle, task: tooling.id })
+    await logWithChat(cutOffTitle)
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+      { name: cutOffTitle, seconds: 1200, duration: '20m', task: tooling.id }
+    ])
+  })
+
+  it('books a site part to its own task, the rest of the site to the site\'s task, and Not work to no task', async () => {
+    const brave = (clock, title) => retitle(clock, 1, 'brave-browser.desktop', `${title} - Brave`)
+    await writeFocusLog([
+      focus('08:00:00', 1, 'brave-browser.desktop', 'Sprint | Jitsi Meet - Brave'),
+      brave('08:30:00', 'Brainstorm | Jitsi Meet'),
+      brave('08:50:00', 'Jitsi Meet'),
+      focus('08:52:00', 2, 'steam.desktop', 'Game'),
+      event('09:10:00', 'lock')
+    ])
+    const module = taskHours()
+    const meetings = module.createTask('Meetings')
+    const design = module.createTask('Design')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Brave · Jitsi', task: meetings.id })
+    module.assign({ date, entry: 'Brave · Jitsi', part: 'Brainstorm', task: design.id })
+    module.assign({ date, entry: 'steam', task: notWork })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Brave · Jitsi')).toMatchObject({
+      task: meetings.id,
+      parts: [
+        { name: 'Sprint', seconds: 1800, task: null },
+        { name: 'Brainstorm', seconds: 1200, task: design.id },
+        { name: 'other rooms', seconds: 120, task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1920, Design: 1200 })
+    expect(result.notWorkSeconds).toBe(1080)
+  })
+
+  it('takes a task marked done out of the open tasks and keeps its assignments', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('08:30:00', 'lock')
+    ])
+    const module = taskHours()
+    const finished = module.createTask('Finished task')
+    module.createTask('Unused finished task')
+    const open = module.createTask('Open task')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: finished.id })
+    module.markTaskDone(finished.id)
+    module.markTaskDone(finished.id + 1)
+
+    const result = module.dayResult()
+    expect(entryNamed(result, workspaceEntry).task).toBe(finished.id)
+    expect(result.tasks).toMatchObject([
+      { id: finished.id, description: 'Finished task', done: true, seconds: 1800, duration: '30m' },
+      { id: open.id, description: 'Open task', done: false, seconds: 0, duration: '0m' }
+    ])
+  })
+
+  it('reopens a done task, keeping its ID, when its description is typed again', async () => {
+    await writeFocusLog([event('08:00:00', 'lock')])
+    const module = taskHours()
+    const finished = module.createTask('Finished task')
+    module.markTaskDone(finished.id)
+
+    expect(module.createTask('  Finished task ')).toMatchObject({ id: finished.id, description: 'Finished task', done: false })
+    expect(module.dayResult().tasks).toMatchObject([{ id: finished.id, description: 'Finished task', done: false }])
+  })
+
+  it('reads back the same tasks and choices from the file, written whole through a temporary file', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      event('08:30:00', 'lock')
+    ])
+    const writer = taskHours()
+    const analysis = writer.createTask('Active learning analysis')
+    const tooling = writer.createTask('Tooling')
+    const { date } = writer.dayResult()
+    writer.assign({ date, entry: workspaceEntry, task: tooling.id })
+    writer.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+    writer.markTaskDone(tooling.id)
+
+    expect(taskHours().dayResult()).toEqual(writer.dayResult())
+    expect(taskHours().dayResult().tasks.map(task => task.description)).toEqual(['Active learning analysis', 'Tooling'])
+    expect(await readdir(dataFolder)).toEqual(['focus.jsonl', 'task-hours.json'])
+  })
+
+  it('clears a chat\'s choice so the chat goes back to its workspace\'s task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      event('08:30:00', 'lock')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Active learning analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: null })
+
+    expect(focusSecondsPerTask(module.dayResult())).toEqual({ 'Active learning analysis': 0, Tooling: 1800 })
+  })
+
+  it('stores Start for a day and reads it back from the file, and clears it when emptied', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('08:30:00', 'lock')
+    ])
+    const writer = taskHours()
+    const { date } = writer.dayResult()
+    writer.setStart({ date, start: '8:05' })
+    expect(taskHours().dayResult().start).toBe('08:05')
+
+    writer.setStart({ date, start: '' })
+    expect(taskHours().dayResult().start).toBeNull()
+  })
+
+  it('takes Start and End typed as short forms and stores them as hh:mm', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    const storedStart = (typed) => {
+      module.setStart({ date, start: typed })
+      return module.dayResult().start
+    }
+    expect(storedStart('8')).toBe('08:00')
+    expect(storedStart('17')).toBe('17:00')
+    expect(storedStart('830')).toBe('08:30')
+    expect(storedStart('0830')).toBe('08:30')
+    expect(storedStart('8:30')).toBe('08:30')
+    expect(storedStart('8.30')).toBe('08:30')
+    expect(storedStart(' 1730 ')).toBe('17:30')
+    module.setEnd({ date, end: '1730' })
+    expect(module.dayResult().end).toBe('17:30')
+  })
+
+  it('refuses short forms that are not a time of day', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    for (const typed of ['24', '860', '2400', '12345', '8:3', '8h']) {
+      expect(() => module.setStart({ date, start: typed }), typed).toThrow('not a time of day')
+    }
+  })
+
+  it('refuses a Start that is not a time of day and keeps the one stored', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.setStart({ date, start: '08:05' })
+    expect(() => module.setStart({ date, start: '24:00' })).toThrow('not a time of day')
+    expect(() => module.setStart({ date, start: 'eight' })).toThrow('not a time of day')
+    expect(module.dayResult().start).toBe('08:05')
+  })
+
+  it('shows the log\'s first input today as a hint beside a Start that stays empty', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'lock' },
+      // A window retitling itself behind the lock screen is not input.
+      retitle('06:30:00', 1, 'code.desktop', `${workspaceTitle} - README.md`),
+      event('07:52:00', 'unlock'),
+      focus('07:53:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const result = taskHours().dayResult()
+    expect(result.firstInput).toBe('07:52')
+    expect(result.start).toBeNull()
+  })
+
+  it('knows a lock that began before the last focus line before midnight, so nothing behind it reads as first input', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T22:30:00.000+02:00', event: 'lock' },
+      // A window taking focus behind the lock screen.
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'focus', window_id: 2, app_id: 'org.gnome.Terminal.desktop', title: 'bash' },
+      retitle('06:30:00', 2, 'org.gnome.Terminal.desktop', 'bash - make'),
+      event('07:52:00', 'unlock'),
+      event('08:00:00', 'lock')
+    ])
+    const result = taskHours().dayResult()
+    expect(result.firstInput).toBe('07:52')
+    expect(entryNamed(result, 'org.gnome.Terminal')).toBeUndefined()
+  })
+
+  it('has no first-input hint on a day the log has no input yet', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'suspend' }
+    ])
+    expect(taskHours().dayResult().firstInput).toBeNull()
+  })
+
+  it('counts time in Stretchly\'s own windows toward no entry and no task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:30:00', 2, 'stretchly.desktop', 'Time to take a break!'),
+      focus('08:50:00', 3, 'stretchly.desktop', 'Tasks and time'),
+      focus('09:10:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('09:20:00', 'lock')
+    ])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+
+    const result = module.dayResult()
+    expect(result.entries.map(entry => entry.name)).toEqual([workspaceEntry])
+    expect(focusSecondsPerTask(result)).toEqual({ Tooling: 2400 })
+  })
+})
+
+function bookedHoursPerTask (result) {
+  return Object.fromEntries(result.tasks.map(task => [task.description, task.bookedHours]))
+}
+
+describe('the task-hours day total and booked hours', () => {
+  it('books nothing and marks the day incomplete until both Start and End are set', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('11:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+
+    const withoutEither = module.dayResult()
+    expect(withoutEither.dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+    expect(bookedHoursPerTask(withoutEither)).toEqual({ Tooling: 0 })
+
+    module.setStart({ date, start: '08:00' })
+    expect(module.dayResult().dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+
+    module.setStart({ date, start: null })
+    module.setEnd({ date, end: '11:00' })
+    expect(module.dayResult().dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+
+    module.setStart({ date, start: '08:00' })
+    const complete = module.dayResult()
+    expect(complete).toMatchObject({ start: '08:00', end: '11:00' })
+    expect(complete.dayTotal).toMatchObject({ incomplete: false, bookedHours: 3 })
+    expect(bookedHoursPerTask(complete)).toEqual({ Tooling: 3 })
+  })
+
+  it('splits the working time over the tasks by focus time, in quarter hours adding up to the rounded day total', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:50:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:30:00', 3, 'firefox.desktop', 'Docs'),
+      // Unassigned time is split over the tasks too.
+      focus('10:00:00', 4, 'org.gnome.Nautilus.desktop', 'Files')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const reading = module.createTask('Reading')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.assign({ date, entry: 'firefox', task: reading.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '16:05' })
+
+    const result = module.dayResult()
+    // 8h05 rounds to 8h, 32 quarters, split 50:40:30 as 13.33, 10.67 and 8.
+    expect(result.dayTotal).toMatchObject({ incomplete: false, workSeconds: 29100, bookedHours: 8 })
+    expect(bookedHoursPerTask(result)).toEqual({ Analysis: 3.25, Tooling: 2.75, Reading: 2 })
+  })
+
+  it('rounds the day total up to the nearest quarter and never books more quarters than it', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:40:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:20:00', 3, 'firefox.desktop', 'Docs'),
+      // No window in focus from here on: time that is split over the tasks too.
+      focus('10:00:00', null, null, null)
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    for (const [entry, description] of [[workspaceEntry, 'Analysis'], ['Terminal', 'Tooling'], ['firefox', 'Reading']]) {
+      module.assign({ date, entry, task: module.createTask(description).id })
+    }
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '15:55' })
+
+    const result = module.dayResult()
+    // 7h55 rounds to 8h; three equal shares of 10.67 quarters each round to 11, which would book 8h15.
+    expect(result.dayTotal.bookedHours).toBe(8)
+    expect(Object.values(bookedHoursPerTask(result)).sort()).toEqual([2.5, 2.75, 2.75])
+  })
+
+  it('proposes away spells of 30 minutes or more between Start and End as left out, until the list is edited', async () => {
+    vi.setSystemTime(new Date('2026-10-20T18:30:00.000+02:00'))
+    await writeFocusLog([
+      // Clipped at Start to 15 minutes, too short to propose.
+      event('07:30:00', 'idle_start'),
+      focus('07:45:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('08:15:00', 'idle_end'),
+      // Overlapping idle and lock make one spell of 40 minutes and 20 seconds, as the
+      // idle event is logged 20 seconds after the last input.
+      event('10:00:00', 'idle_start'),
+      event('10:05:00', 'lock'),
+      event('10:25:00', 'unlock'),
+      event('10:40:00', 'idle_end'),
+      // Too short.
+      event('11:00:00', 'idle_start'),
+      event('11:20:00', 'idle_end'),
+      // A lock and an idle spell that follow each other make one spell of 35 minutes.
+      event('12:00:00', 'lock'),
+      event('12:20:00', 'unlock'),
+      event('12:20:00', 'idle_start'),
+      event('12:35:00', 'idle_end'),
+      // After End.
+      event('17:30:00', 'suspend'),
+      event('18:10:00', 'resume')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '17:00' })
+
+    const proposed = module.dayResult()
+    expect(proposed.leftOut).toEqual({
+      edited: false,
+      stretches: [
+        { from: '09:59', until: '10:40', seconds: 2420, duration: '40m' },
+        { from: '12:00', until: '12:35', seconds: 2100, duration: '35m' }
+      ]
+    })
+    // 9h less 1h15m20s.
+    expect(proposed.dayTotal).toMatchObject({ leftOutSeconds: 4520, workSeconds: 27880, bookedHours: 7.75 })
+
+    module.setLeftOut({ date, stretches: [{ from: '12:00', until: '13:00' }, { from: '12:30', until: '13:15' }] })
+    const edited = taskHours().dayResult()
+    expect(edited.leftOut).toEqual({
+      edited: true,
+      stretches: [{ from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m' }, { from: '12:30', until: '13:15', seconds: 2700, duration: '45m' }]
+    })
+    // Overlapping stretches leave out their overlap once: 9h less 12:00 to 13:15.
+    expect(edited.dayTotal).toMatchObject({ leftOutSeconds: 4500, workSeconds: 27900, bookedHours: 7.75 })
+
+    module.setLeftOut({ date, stretches: [] })
+    expect(module.dayResult().leftOut).toEqual({ edited: true, stretches: [] })
+    expect(module.dayResult().dayTotal.bookedHours).toBe(9)
+
+    module.setLeftOut({ date, stretches: null })
+    expect(module.dayResult().leftOut).toEqual(proposed.leftOut)
+  })
+
+  it('takes Not work time between Start and End off the working time, once even inside a left-out stretch', async () => {
+    const personalChat = 'Personal chat about holidays'
+    await writeFocusLog([
+      // Before Start, so it takes nothing off.
+      focus('07:00:00', 1, 'steam.desktop', 'Game'),
+      focus('08:00:00', 2, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('10:00:00', 1, 'steam.desktop', 'Game'),
+      focus('10:45:00', 2, 'code.desktop', `${workspaceTitle} - ${personalChat}`),
+      event('11:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, chat: personalChat, task: notWork })
+    module.assign({ date, entry: 'steam', task: notWork })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '12:00' })
+
+    const proposed = module.dayResult()
+    expect(proposed.notWorkSeconds).toBe(7200)
+    // 4h less the hour locked and the hour of Not work after Start.
+    expect(proposed.dayTotal).toMatchObject({ leftOutSeconds: 3600, notWorkSeconds: 3600, workSeconds: 7200, bookedHours: 2 })
+    expect(bookedHoursPerTask(proposed)).toEqual({ Tooling: 2 })
+
+    module.setLeftOut({ date, stretches: [{ from: '10:00', until: '10:30' }, { from: '11:00', until: '12:00' }] })
+    // Half an hour of the game is left out already, so only the rest counts as Not work.
+    expect(module.dayResult().dayTotal).toMatchObject({ leftOutSeconds: 5400, notWorkSeconds: 1800, workSeconds: 7200, bookedHours: 2 })
+  })
+
+  it('proposes an idle spell that reaches 30 minutes only with the 20 seconds before its idle event', async () => {
+    vi.setSystemTime(new Date('2026-10-20T18:30:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('10:30:00', 'idle_start'),
+      event('10:59:50', 'idle_end')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '17:00' })
+
+    expect(module.dayResult().leftOut.stretches).toEqual([{ from: '10:29', until: '10:59', seconds: 1810, duration: '30m' }])
+  })
+
+  it('keeps a hand-set task at its typed hours, rounded to a quarter, and splits the rest of the day total over the others', async () => {
+    vi.setSystemTime(new Date('2026-10-20T14:00:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('10:00:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('12:00:00', 3, 'firefox.desktop', 'Docs')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const reading = module.createTask('Reading')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.assign({ date, entry: 'firefox', task: reading.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '14:00' })
+    expect(bookedHoursPerTask(module.dayResult())).toEqual({ Analysis: 2, Tooling: 2, Reading: 2 })
+
+    module.setBookedHours({ date, task: analysis.id, hours: '3.1' })
+    const handSet = taskHours().dayResult()
+    // 3h stays for Tooling and Reading, split by their equal focus.
+    expect(bookedHoursPerTask(handSet)).toEqual({ Analysis: 3, Tooling: 1.5, Reading: 1.5 })
+    expect(handSet.tasks.map(task => task.handSetHours)).toEqual([3, null, null])
+    expect(handSet.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: false })
+  })
+
+  it('returns a task to its share of the day total once its hand-set hours are cleared', async () => {
+    vi.setSystemTime(new Date('2026-10-20T14:00:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('11:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '14:00' })
+    module.setBookedHours({ date, task: analysis.id, hours: 1 })
+    expect(bookedHoursPerTask(module.dayResult())).toEqual({ Analysis: 1, Tooling: 5 })
+
+    module.setBookedHours({ date, task: analysis.id, hours: '' })
+    const cleared = taskHours().dayResult()
+    expect(bookedHoursPerTask(cleared)).toEqual({ Analysis: 3, Tooling: 3 })
+    expect(cleared.tasks.map(task => task.handSetHours)).toEqual([null, null])
+  })
+
+  it('books nothing to the other tasks and warns when hand-set hours exceed the day total', async () => {
+    vi.setSystemTime(new Date('2026-10-20T14:00:00.000+02:00'))
+    await writeFocusLog([
+      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('10:00:00', 2, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('12:00:00', 3, 'firefox.desktop', 'Docs')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    const reading = module.createTask('Reading')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.assign({ date, entry: 'firefox', task: reading.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '14:00' })
+    module.setBookedHours({ date, task: analysis.id, hours: '4' })
+    module.setBookedHours({ date, task: tooling.id, hours: '2,5' })
+
+    const exceeding = module.dayResult()
+    expect(bookedHoursPerTask(exceeding)).toEqual({ Analysis: 4, Tooling: 2.5, Reading: 0 })
+    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: true, bookedToNoTask: false })
+  })
+
+  it('refuses booked hours that are not a number and keeps the ones stored', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.setBookedHours({ date, task: tooling.id, hours: '2' })
+    expect(() => module.setBookedHours({ date, task: tooling.id, hours: 'two' })).toThrow('not a number of hours')
+    expect(() => module.setBookedHours({ date, task: tooling.id, hours: '-1' })).toThrow('not a number of hours')
+    expect(module.dayResult().tasks[0].handSetHours).toBe(2)
+  })
+
+  it('marks a day whose working time no assigned task had focus in as booked to no task', async () => {
+    await writeFocusLog([
+      // The assigned task had focus only before Start.
+      focus('07:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
+      focus('08:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '12:00' })
+    const unbooked = module.dayResult()
+    expect(unbooked.dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: true })
+    expect(bookedHoursPerTask(unbooked)).toEqual({ Tooling: 0 })
+
+    module.assign({ date, entry: 'Terminal', task: unbooked.tasks[0].id })
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
+  })
+})
+
+describe('the task-hours calls', () => {
+  const jitsiEntry = 'Brave · Jitsi'
+  const jitsi = (clock, windowId, room, line = focus) => line(clock, windowId, 'brave-browser.desktop', `${room} | Jitsi Meet - Brave`)
+  const vsCode = (clock) => focus(clock, 2, 'code.desktop', `${workspaceTitle} - spec.md`)
+  const callDay = (room) => writeFocusLog([
+    jitsi('09:00:00', 1, room),
+    vsCode('09:10:00'),
+    // The call's tab retitling itself behind another window.
+    jitsi('09:40:00', 1, room, retitle),
+    jitsi('09:50:00', 1, room),
+    vsCode('10:00:00'),
+    event('10:30:00', 'lock')
+  ])
+  const taskHoursWithFocusOnly = (rooms) => new TaskHours({ filePath: taskHoursPath, focusOnlyJitsiRooms: () => rooms, focusLogPath })
+
+  function assignMeetingsAndTooling (module) {
+    const { date } = module.dayResult()
+    const meetings = module.createTask('Meetings')
+    module.assign({ date, entry: jitsiEntry, task: meetings.id })
+    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    return { date, meetings }
+  }
+
+  it('books a call in full, from the first to the last time its room shows, and counts other focus during it for nothing', async () => {
+    await callDay('Brainstorm')
+    const module = taskHoursWithFocusOnly(['Sprint'])
+    const { date, meetings } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '10:30' })
+
+    const result = module.dayResult()
+    expect(result.calls).toEqual([{
+      name: 'Brainstorm',
+      entry: jitsiEntry,
+      start: '09:00',
+      end: '10:00',
+      proposed: { start: '09:00', end: '10:00' },
+      edited: false,
+      seconds: 3600,
+      duration: '1h 0m',
+      task: meetings.id
+    }])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3600, Tooling: 1800 })
+    expect(bookedHoursPerTask(result)).toEqual({ Meetings: 1, Tooling: 0.5 })
+  })
+
+  it('counts a call in a focus-only room by focus like any other window, and leaves it off the calls', async () => {
+    await callDay('Sprint')
+    const module = taskHoursWithFocusOnly(['Sprint'])
+    assignMeetingsAndTooling(module)
+
+    const result = module.dayResult()
+    expect(result.calls).toEqual([])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1200, Tooling: 4200 })
+  })
+
+  it('counts a room added to the focus-only rooms by focus, whatever the case it is typed in', async () => {
+    await callDay('Brainstorm')
+    const module = taskHoursWithFocusOnly(['Sprint', 'brainstorm'])
+    assignMeetingsAndTooling(module)
+
+    expect(focusSecondsPerTask(module.dayResult())).toEqual({ Meetings: 1200, Tooling: 4200 })
+  })
+
+  it('books a call to the task picked for its room whatever the case the room was picked in', async () => {
+    await writeFocusLog([
+      // The room's lowercase address while its page loads, then its title.
+      jitsi('09:00:00', 1, 'brainstorm', (clock, windowId, appId) => focus(clock, windowId, appId, 'jitsi.example.com/brainstorm - Brave')),
+      jitsi('09:01:00', 1, 'Brainstorm', retitle),
+      vsCode('10:00:00'),
+      event('10:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    const design = module.createTask('Design')
+    module.assign({ date, entry: jitsiEntry, part: 'brainstorm', task: design.id })
+
+    expect(module.dayResult().calls).toMatchObject([{ name: 'Brainstorm', task: design.id }])
+  })
+
+  it('stores edited call times for the day and books the call by them, until the edit is cleared', async () => {
+    await callDay('Brainstorm')
+    const writer = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(writer)
+    writer.setCallTimes({ date, call: 'Brainstorm', start: '09:15', end: null })
+
+    const edited = taskHoursWithFocusOnly([]).dayResult()
+    expect(edited.calls).toMatchObject([{ start: '09:15', end: '10:00', proposed: { start: '09:00', end: '10:00' }, edited: true, seconds: 2700 }])
+    // Before the call starts, the focus on the call's room and on VS Code count as focus.
+    expect(focusSecondsPerTask(edited)).toEqual({ Meetings: 3300, Tooling: 2100 })
+
+    writer.setCallTimes({ date, call: 'Brainstorm', start: '09:15', end: '9:45' })
+    expect(writer.dayResult().calls).toMatchObject([{ start: '09:15', end: '09:45', seconds: 1800 }])
+    expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: '09:45', end: '09:15' })).toThrow('end after it starts')
+    // Against the proposed time of the side left alone too.
+    expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: '10:30', end: null })).toThrow('end after it starts')
+    expect(() => writer.setCallTimes({ date, call: 'Brainstorm', start: null, end: '08:30' })).toThrow('end after it starts')
+
+    writer.setCallTimes({ date, call: 'Brainstorm', start: null, end: null })
+    expect(writer.dayResult().calls).toMatchObject([{ start: '09:00', end: '10:00', edited: false, seconds: 3600 }])
+  })
+
+  it('books a second inside two calls to the later call only, counts idle time in a call, and keeps a call\'s own task when its room is too short to list', async () => {
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'Brainstorm'),
+      vsCode('09:10:00'),
+      // Listening, idle from 09:19:40.
+      event('09:20:00', 'idle_start'),
+      event('09:30:00', 'idle_end'),
+      // A second call in a tab that never has focus, overlapping the first from 09:45.
+      jitsi('09:45:00', 3, 'Ai', retitle),
+      jitsi('09:50:00', 1, 'Brainstorm'),
+      vsCode('10:00:00'),
+      jitsi('10:10:00', 3, 'Ai', retitle),
+      event('10:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.assign({ date, entry: jitsiEntry, part: 'Ai', task: module.createTask('Design').id })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([
+      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 2700 },
+      { name: 'Ai', start: '09:45', end: '10:10', seconds: 1500 }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 2700, Tooling: 1200, Design: 1500 })
+  })
+
+  it('takes a lock off a call but not idle time, and proposes no idle spell inside a call as left out', async () => {
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'Brainstorm'),
+      // Listening for 40 minutes from 09:04:40.
+      event('09:05:00', 'idle_start'),
+      event('09:45:00', 'idle_end'),
+      event('09:50:00', 'lock'),
+      event('09:55:00', 'unlock'),
+      jitsi('10:00:00', 1, 'Brainstorm', retitle),
+      vsCode('10:00:00'),
+      // Away for 40 minutes outside the call, from 10:29:40.
+      event('10:30:00', 'idle_start'),
+      event('11:10:00', 'idle_end'),
+      event('11:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '11:30' })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([{ start: '09:00', end: '10:00', seconds: 3300 }])
+    expect(result.leftOut.stretches).toMatchObject([{ from: '10:29', until: '11:10', seconds: 2420 }])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3300, Tooling: 3000 })
+  })
+
+  it('reads an earlier day\'s calls from that day\'s lines only, ending a call still open at its midnight', async () => {
+    const earlierDate = '2026-10-18'
+    await writeFocusLog([
+      onDate(earlierDate, jitsi('09:00:00', 1, 'Brainstorm')),
+      onDate(earlierDate, vsCode('10:00:00')),
+      onDate(earlierDate, jitsi('23:00:00', 3, 'Ai')),
+      // The same rooms the next morning.
+      onDate('2026-10-19', jitsi('08:00:00', 1, 'Brainstorm')),
+      onDate('2026-10-19', jitsi('08:30:00', 3, 'Ai'))
+    ])
+
+    expect(taskHoursWithFocusOnly([]).dayResult({ date: earlierDate }).calls).toMatchObject([
+      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 3600 },
+      { name: 'Ai', start: '23:00', end: '00:00', seconds: 3600 }
+    ])
+  })
+})
+
+// The same log line, on another date at the same time of day.
+function onDate (date, line) {
+  return { ...line, time: line.time.replace('2026-10-20', date) }
+}
+
+describe('the task-hours result for an earlier day', () => {
+  const earlierDate = '2026-10-18'
+
+  it('reads the day from its own lines in a log that runs on past it, and books it from the choices stored for that date', async () => {
+    await writeFocusLog([
+      onDate('2026-10-17', focus('23:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate(earlierDate, focus('08:00:00', 2, 'code.desktop', `${workspaceTitle} - spec.md`)),
+      onDate(earlierDate, focus('10:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate(earlierDate, event('11:00:00', 'lock')),
+      onDate('2026-10-19', event('09:00:00', 'unlock')),
+      onDate('2026-10-19', focus('09:00:00', 3, 'firefox.desktop', 'Docs')),
+      focus('08:00:00', 3, 'firefox.desktop', 'Docs')
+    ])
+    const module = taskHours()
+    const analysis = module.createTask('Analysis')
+    const tooling = module.createTask('Tooling')
+    module.assign({ date: earlierDate, entry: workspaceEntry, task: analysis.id })
+    module.assign({ date: earlierDate, entry: 'Terminal', task: tooling.id })
+    module.setStart({ date: earlierDate, start: '08:00' })
+    module.setEnd({ date: earlierDate, end: '11:00' })
+
+    const result = module.dayResult({ date: earlierDate })
+    expect(result).toMatchObject({ date: earlierDate, isToday: false })
+    expect(focusSecondsPerTask(result)).toEqual({ Analysis: 7200, Tooling: 3600 })
+    expect(bookedHoursPerTask(result)).toEqual({ Analysis: 2, Tooling: 1 })
+    expect(entryNamed(result, 'firefox')).toBeUndefined()
+    // Today keeps its own choices.
+    expect(module.dayResult()).toMatchObject({ date: '2026-10-20', isToday: true, start: null, end: null })
+  })
+
+  it('ends focus still open at the end of the day at midnight', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('22:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', focus('08:00:00', 2, 'firefox.desktop', 'Docs'))
+    ])
+    const module = taskHours()
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+
+    expect(focusSecondsPerTask(module.dayResult({ date: earlierDate }))).toEqual({ Tooling: 7200 })
+  })
+
+  it('ends an away spell still open at the end of the day at midnight', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate(earlierDate, event('16:00:00', 'lock')),
+      onDate('2026-10-19', event('08:00:00', 'unlock'))
+    ])
+    const module = taskHours()
+    module.setStart({ date: earlierDate, start: '08:00' })
+    module.setEnd({ date: earlierDate, end: '23:30' })
+
+    const result = module.dayResult({ date: earlierDate })
+    expect(result.leftOut.stretches).toMatchObject([{ from: '16:00', until: '23:30' }])
+    expect(result.dayTotal).toMatchObject({ workSeconds: 28800, bookedHours: 8 })
+  })
+
+  it('marks an earlier day without End as incomplete, booking nothing', async () => {
+    await writeFocusLog([
+      onDate(earlierDate, focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+    module.setStart({ date: earlierDate, start: '08:00' })
+
+    const result = module.dayResult({ date: earlierDate })
+    expect(result.dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+    expect(bookedHoursPerTask(result)).toEqual({ Tooling: 0 })
+  })
+
+  it('says a day without window data has none, asking whether the extension runs, and says nothing on a day with data', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+
+    expect(module.dayResult({ date: earlierDate }).usageWarning).toBe('No window data on this day. Is the focus-log extension running?')
+    vi.setSystemTime(new Date('2026-10-20T07:00:00.000+02:00'))
+    expect(module.dayResult().usageWarning).toBe('No window data today. Is the focus-log extension running?')
+    vi.setSystemTime(new Date('2026-10-20T12:00:00.000+02:00'))
+    expect(module.dayResult().usageWarning).toBe(null)
+  })
+
+  it('names the days before and after, with none after today, and refuses a day after today', async () => {
+    const module = taskHours()
+    expect(module.dayResult({ date: earlierDate })).toMatchObject({ previousDate: '2026-10-17', nextDate: '2026-10-19' })
+    expect(module.dayResult({ date: '2026-10-19' })).toMatchObject({ nextDate: '2026-10-20' })
+    expect(module.dayResult()).toMatchObject({ date: '2026-10-20', previousDate: '2026-10-19', nextDate: null })
+    // The day summer time starts is 23 hours long, and the steps are still calendar days.
+    expect(module.dayResult({ date: '2026-03-30' })).toMatchObject({ previousDate: '2026-03-29', nextDate: '2026-03-31' })
+    expect(() => module.dayResult({ date: '2026-10-21' })).toThrow('after today')
+    expect(() => module.dayResult({ date: '20 October' })).toThrow('not a date')
+  })
+})
+
+describe('the days a task is listed on', () => {
+  function descriptions (result) {
+    return result.tasks.map(task => task.description)
+  }
+
+  it('lists a task from the day it was created on, not on the days before', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.createTask('Tooling')
+
+    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual([])
+    expect(descriptions(module.dayResult())).toEqual(['Tooling'])
+    vi.setSystemTime(new Date('2026-10-21T12:00:00.000+02:00'))
+    expect(descriptions(module.dayResult())).toEqual(['Tooling'])
+  })
+
+  it('lists a task created while viewing a past day from that day on', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.createTask('November hours', '2026-10-18')
+
+    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual([])
+    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['November hours'])
+    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual(['November hours'])
+  })
+
+  it('moves a task\'s first day back when its description is typed on an earlier day, open or done', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    const open = module.createTask('Open task')
+    const finished = module.createTask('Finished task')
+    module.markTaskDone(finished.id)
+
+    expect(module.createTask('Open task', '2026-10-18').id).toBe(open.id)
+    expect(module.createTask('Finished task', '2026-10-17').id).toBe(finished.id)
+    // Typing it on a later day leaves the earlier first day.
+    module.createTask('Open task', '2026-10-19')
+
+    expect(descriptions(module.dayResult({ date: '2026-10-16' }))).toEqual([])
+    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual(['Finished task'])
+    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['Open task', 'Finished task'])
+  })
+
+  it('keeps a task on an earlier day it has time, an assignment or hand-set hours on', async () => {
+    await writeFocusLog([
+      onDate('2026-10-17', focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-17', event('09:00:00', 'lock')),
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const withTime = module.createTask('With time')
+    const assignedOnly = module.createTask('Assigned only')
+    const handSet = module.createTask('Hand-set')
+    module.assign({ date: '2026-10-17', entry: 'Terminal', task: withTime.id })
+    module.assign({ date: '2026-10-16', entry: 'Gone from the log', task: assignedOnly.id })
+    module.setBookedHours({ date: '2026-10-15', task: handSet.id, hours: '1' })
+
+    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual(['With time'])
+    expect(descriptions(module.dayResult({ date: '2026-10-16' }))).toEqual(['Assigned only'])
+    expect(descriptions(module.dayResult({ date: '2026-10-15' }))).toEqual(['Hand-set'])
+  })
+
+  it('gives a stored task without a first day its earliest day with an assignment or hand-set hours, else today, and keeps it', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    await writeFile(taskHoursPath, JSON.stringify({
+      tasks: [
+        { id: 1, description: 'Chat task', done: false },
+        { id: 2, description: 'Hand-set task', done: false },
+        { id: 3, description: 'New today', done: false },
+        { id: 4, description: 'Done task', done: true }
+      ],
+      days: {
+        '2026-10-16': { assignments: { Terminal: { task: null, chats: { 'Some chat': 1 }, parts: {} } } },
+        '2026-10-17': { handSetQuartersPerTask: { 2: 4 }, assignments: { Terminal: { task: 1, chats: {}, parts: {} } } },
+        '2026-10-18': { assignments: { 'Brave · GitLab': { task: null, chats: {}, parts: { 'perception / tooling': 4 } } } }
+      }
+    }))
+
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-15' }))).toEqual([])
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-16' }))).toEqual(['Chat task'])
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-19' }))).toEqual(['Chat task', 'Hand-set task'])
+    expect(descriptions(taskHours().dayResult())).toEqual(['Chat task', 'Hand-set task', 'New today'])
+    // The first days given are stored, so a task made today does not move on with the days.
+    vi.setSystemTime(new Date('2026-10-22T12:00:00.000+02:00'))
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-19' }))).toEqual(['Chat task', 'Hand-set task'])
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-21' }))).toEqual(['Chat task', 'Hand-set task', 'New today'])
+    // The done task is listed on the day it holds a part's assignment.
+    expect(descriptions(taskHours().dayResult({ date: '2026-10-18' }))).toEqual(['Chat task', 'Hand-set task', 'Done task'])
+  })
+})
+
+describe('when work started today', () => {
+  it('is the Start typed for today, else the log\'s first input today, else unknown', async () => {
+    await writeFocusLog([
+      onDate('2026-10-19', focus('07:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', event('18:00:00', 'lock')),
+      event('08:05:00', 'unlock'),
+      focus('08:05:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    module.setStart({ date: '2026-10-19', start: '06:30' })
+    expect(module.workStartedAt()).toBe(new Date('2026-10-20T08:05:00.000+02:00').getTime())
+
+    module.setStart({ date: '2026-10-20', start: '07:45' })
+    expect(module.workStartedAt()).toBe(new Date('2026-10-20T07:45:00.000+02:00').getTime())
+
+    await writeFocusLog([onDate('2026-10-19', focus('07:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'))])
+    module.setStart({ date: '2026-10-20', start: null })
+    expect(module.workStartedAt()).toBe(null)
+  })
+
+  it('is the log\'s first input today when the Start typed for today is later than now', async () => {
+    await writeFocusLog([focus('08:05:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.setStart({ date: '2026-10-20', start: '22:00' })
+    expect(module.workStartedAt()).toBe(new Date('2026-10-20T08:05:00.000+02:00').getTime())
+  })
+})
+
+describe('the daily backup of the task-hours file', () => {
+  function backedUpTaskHours () {
+    return new TaskHours({ filePath: taskHoursPath, focusLogPath, backupFolder: join(dataFolder, 'backups') })
+  }
+
+  it('copies the file as it was before the first write of a day', async () => {
+    const before = JSON.stringify({ tasks: [{ id: 1, description: 'Earlier task', done: false, firstDate: '2026-10-19' }], days: {} })
+    await writeFile(taskHoursPath, before)
+    backedUpTaskHours().createTask('Report')
+    expect(await readFile(join(dataFolder, 'backups', 'task-hours-2026-10-20.json'), 'utf8')).toBe(before)
+  })
+
+  it('keeps the day\'s first copy when the file is written again that day', async () => {
+    const before = JSON.stringify({ tasks: [], days: {} })
+    await writeFile(taskHoursPath, before)
+    const module = backedUpTaskHours()
+    module.createTask('Report')
+    module.createTask('Review')
+    expect(await readFile(join(dataFolder, 'backups', 'task-hours-2026-10-20.json'), 'utf8')).toBe(before)
+  })
+
+  it('makes no copy before the file exists, and still writes it', async () => {
+    backedUpTaskHours().createTask('Report')
+    expect(await readdir(dataFolder)).not.toContain('backups')
+    expect(JSON.parse(await readFile(taskHoursPath, 'utf8')).tasks.map(task => task.description)).toEqual(['Report'])
+  })
+})

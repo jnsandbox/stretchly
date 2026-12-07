@@ -5,11 +5,14 @@ import log from 'electron-log/main.js'
 import { lineTime, padded, parsedLogLine } from './logLines.js'
 
 // VS Code reports either app ID, depending on how it was installed.
-const vsCodeAppIds = new Set(['code.desktop', 'com.microsoft.VSCode.desktop'])
+export const vsCodeAppIds = new Set(['code.desktop', 'com.microsoft.VSCode.desktop'])
 const sshLabelPrefix = 'SSH: '
 const devContainerLabelPrefix = 'Dev Container: '
 const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
+// Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
+// a break or in the Tasks and time view is not time on any task.
+const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
 const sitePartSeconds = 5 * 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
@@ -36,25 +39,83 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+// The line that sums every entry too short or too far down to be listed.
+export const otherEntryName = 'Other'
 // Also the time a Brave page outside the known sites needs to be an entry of its own.
 const listedEntrySeconds = 10 * 60
 
 const newlineByte = 0x0a
-const extensionQuestion = 'Is the focus-log extension running?'
+export const extensionQuestion = 'Is the focus-log extension running?'
 
 // The extension's default log, in the user's home folder.
-const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
+export const defaultFocusLogPath = join(homedir(), '.local', 'state', 'break-timer', 'focus.jsonl')
 
 const awayStartEvents = { idle_start: 'idle', lock: 'lock', suspend: 'suspend' }
 const awayEndEvents = { idle_end: 'idle', unlock: 'lock', resume: 'suspend' }
+// How far before `since` the reader looks for the away events that set the state at `since`.
+// A kind with no event that recent is taken as not away.
+const awayLookbackMilliseconds = 7 * 24 * 60 * 60 * 1000
+// The extension logs going idle this long after the last input.
+const idleDelayMilliseconds = 20 * 1000
+
+// Opens or closes the kind of away state an idle, lock or suspend line names, in the set
+// of kinds open. Returns whether the line was one of those.
+function applyAwayEvent (openAway, line) {
+  if (awayStartEvents[line.event]) {
+    openAway.add(awayStartEvents[line.event])
+  } else if (awayEndEvents[line.event]) {
+    openAway.delete(awayEndEvents[line.event])
+  } else {
+    return false
+  }
+  return true
+}
+
+// The spells the user was away in any of `kinds`, by default idle, locked or suspended,
+// merged where they overlap or touch. An idle spell starts at the last input, before its
+// idle line; a spell still open runs until `until`.
+export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)) {
+  const spells = []
+  const openAway = new Set()
+  let spellStart = null
+  const isAway = () => kinds.some(kind => openAway.has(kind))
+  for (const line of lines) {
+    const wasAway = isAway()
+    if (!applyAwayEvent(openAway, line)) continue
+    const time = lineTime(line)
+    if (!wasAway && isAway()) {
+      spellStart = line.event === 'idle_start' ? time - idleDelayMilliseconds : time
+    } else if (wasAway && !isAway()) {
+      spells.push({ from: spellStart, until: time })
+    }
+  }
+  if (isAway()) spells.push({ from: spellStart, until })
+  return mergedIntervals(spells)
+}
+
+// Intervals that overlap or touch joined into one, in time order.
+export function mergedIntervals (intervals) {
+  const merged = []
+  for (const { from, until } of [...intervals].sort((first, second) => first.from - second.from)) {
+    const previous = merged[merged.length - 1]
+    if (previous && from <= previous.until) {
+      previous.until = Math.max(previous.until, until)
+    } else {
+      merged.push({ from, until })
+    }
+  }
+  return merged
+}
 
 // The log is never rotated, so it is read backwards, back to the last focus line before
-// `since`: that line says which window had focus overnight.
-function readFocusLogSince (focusLogPath, since) {
+// `since`, which says which window had focus overnight, and back to the last start or end of
+// each kind of away spell before `since`, which say whether the user was away at `since`.
+// Lines at or after `until` are left out, so an earlier day reads as it ended.
+export function readFocusLogSince (focusLogPath, since, until = Infinity) {
   const missing = { lines: [], lastLineTime: null }
   if (!existsSync(focusLogPath)) return missing
   try {
-    return readExistingFocusLogSince(focusLogPath, since)
+    return readExistingFocusLogSince(focusLogPath, since, until)
   } catch (error) {
     // The break window must still open, so an unreadable log reads as a missing one.
     log.warn(`Stretchly: cannot read focus log ${focusLogPath}: ${error.message}`)
@@ -62,7 +123,7 @@ function readFocusLogSince (focusLogPath, since) {
   }
 }
 
-function readExistingFocusLogSince (focusLogPath, since) {
+function readExistingFocusLogSince (focusLogPath, since, until) {
   const chunkBytes = 65536
   const file = openSync(focusLogPath, 'r')
   try {
@@ -71,7 +132,10 @@ function readExistingFocusLogSince (focusLogPath, since) {
     const linesNewestFirst = []
     let lastLineTime = null
     let foundFocusBeforeSince = false
-    while (!foundFocusBeforeSince && position > 0) {
+    const unresolvedAwayKinds = new Set(Object.values(awayStartEvents))
+    let reachedLookback = false
+    const knowsStateAtSince = () => foundFocusBeforeSince && (unresolvedAwayKinds.size === 0 || reachedLookback)
+    while (!knowsStateAtSince() && position > 0) {
       const readBytes = Math.min(chunkBytes, position)
       position -= readBytes
       const chunk = Buffer.alloc(readBytes)
@@ -87,11 +151,14 @@ function readExistingFocusLogSince (focusLogPath, since) {
         const line = parsedLogLine(texts[index], `focus log line in ${focusLogPath}`)
         if (line === null) continue
         if (lastLineTime === null) lastLineTime = lineTime(line)
+        if (lineTime(line) >= until) continue
         linesNewestFirst.push(line)
-        if (lineTime(line) < since && line.event === 'focus') {
-          foundFocusBeforeSince = true
-          break
+        if (lineTime(line) < since) {
+          if (line.event === 'focus') foundFocusBeforeSince = true
+          unresolvedAwayKinds.delete(awayStartEvents[line.event] || awayEndEvents[line.event])
+          reachedLookback = lineTime(line) < since - awayLookbackMilliseconds
         }
+        if (knowsStateAtSince()) break
       }
     }
     return { lines: linesNewestFirst.reverse(), lastLineTime }
@@ -100,19 +167,29 @@ function readExistingFocusLogSince (focusLogPath, since) {
   }
 }
 
-// Lines before `from` only set the state: a stretch that starts before midnight counts
-// for the day before, even the part of it after midnight.
-function activeSecondsPerWindow (lines, { from, until }) {
-  const secondsPerWindow = new Map()
+// The first line at or after `from` while the user is not idle, locked or suspended, as a
+// time of day, or null when there is none. Lines behind a lock screen are windows
+// retitling themselves, not input.
+export function firstInputClock (lines, from) {
+  const openAway = new Set()
+  for (const line of lines) {
+    applyAwayEvent(openAway, line)
+    if (openAway.size === 0 && lineTime(line) >= from) return clockText(lineTime(line))
+  }
+  return null
+}
+
+// Returns the stretches of focus in time order, each with its window, app, title, start
+// time and seconds. Lines before `from` only set the state, so a stretch that starts before
+// `from` is left out whole; the last stretch runs to `until`.
+export function focusStretches (lines, { from, until }) {
+  const stretches = []
   const openAway = new Set()
   let focused = null
   let previousTime = null
   const addStretch = (endTime) => {
     if (previousTime === null || previousTime < from || focused === null || openAway.size > 0) return
-    const key = JSON.stringify([focused.appId, focused.title])
-    const focusedWindow = secondsPerWindow.get(key) || { appId: focused.appId, title: focused.title, seconds: 0 }
-    focusedWindow.seconds += (endTime - previousTime) / 1000
-    secondsPerWindow.set(key, focusedWindow)
+    stretches.push({ windowId: focused.windowId, appId: focused.appId, title: focused.title, startTime: previousTime, seconds: (endTime - previousTime) / 1000 })
   }
   for (const line of lines) {
     const time = lineTime(line)
@@ -126,13 +203,22 @@ function activeSecondsPerWindow (lines, { from, until }) {
       }
     } else if (line.event === 'title') {
       if (focused !== null && line.window_id === focused.windowId) focused.title = line.title
-    } else if (awayStartEvents[line.event]) {
-      openAway.add(awayStartEvents[line.event])
-    } else if (awayEndEvents[line.event]) {
-      openAway.delete(awayEndEvents[line.event])
+    } else {
+      applyAwayEvent(openAway, line)
     }
   }
   addStretch(until)
+  return stretches
+}
+
+function activeSecondsPerWindow (lines, period) {
+  const secondsPerWindow = new Map()
+  for (const { appId, title, seconds } of focusStretches(lines, period)) {
+    const key = JSON.stringify([appId, title])
+    const focusedWindow = secondsPerWindow.get(key) || { appId, title, seconds: 0 }
+    focusedWindow.seconds += seconds
+    secondsPerWindow.set(key, focusedWindow)
+  }
   return [...secondsPerWindow.values()]
 }
 
@@ -172,7 +258,7 @@ function vsCodeWorkspace (title) {
       return unattributed
     }
   }
-  const segments = title.split(' - ').filter(segment => segment !== '')
+  const segments = vsCodeTitleSegments(title)
   if (segments.length === 0) return unattributed
   const folder = segments.length > 1 ? segments[1] : '(no folder)'
   if (segments[0].startsWith(devContainerLabelPrefix)) {
@@ -182,6 +268,19 @@ function vsCodeWorkspace (title) {
   }
   if (segments[0].startsWith(sshLabelPrefix)) return `${segments[0]} / ${folder}`
   return segments[0]
+}
+
+function vsCodeTitleSegments (title) {
+  return title.split(' - ').filter(segment => segment !== '')
+}
+
+// The editor tab a VS Code title ends with, after the remote label and the folder.
+export function vsCodeTab (title) {
+  if (!title) return null
+  const segments = vsCodeTitleSegments(title)
+  const isRemote = segments.length > 0 && (segments[0].startsWith(sshLabelPrefix) || segments[0].startsWith(devContainerLabelPrefix))
+  const tab = segments.slice(isRemote ? 2 : 1).join(' - ').replace(/^● /, '').trim()
+  return tab === '' ? null : tab
 }
 
 // A Brave window's title is its page's, with the browser's suffix and any unread count stripped.
@@ -212,11 +311,35 @@ function jitsiRoom (pageTitle) {
   return null
 }
 
+// The part of a known Brave site a window shows, such as a Mattermost chat, with the name
+// of the line its site gathers unlisted parts on; null for any other window.
+export function sitePart (focusedWindow) {
+  const shown = braveSitePage(focusedWindow)
+  return shown ? { name: shown.site.partOf(shown.pageTitle), restName: shown.site.restName } : null
+}
+
+// The known Brave site a window shows, with its page title, or null for any other window.
+function braveSitePage (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId) return null
+  const pageTitle = bravePageTitle(focusedWindow.title)
+  const site = braveSites.find(candidate => candidate.matches(pageTitle))
+  return site ? { site, pageTitle } : null
+}
+
 function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
 }
 
-function entryName (focusedWindow, desktopNames) {
+const jitsiSite = braveSites.find(site => site.name === 'Jitsi')
+export const jitsiEntryName = braveSiteEntryName(jitsiSite)
+
+// The Jitsi room a window shows, named as its site part, or null for any other window.
+export function jitsiRoomOf (focusedWindow) {
+  const shown = braveSitePage(focusedWindow)
+  return shown && shown.site === jitsiSite ? jitsiSite.partOf(shown.pageTitle) : null
+}
+
+export function entryName (focusedWindow, desktopNames) {
   const { appId, title } = focusedWindow
   if (vsCodeAppIds.has(appId)) return `VS Code · ${vsCodeWorkspace(title)}`
   if (appId === braveAppId) {
@@ -241,6 +364,7 @@ function rankedUsage (windows) {
   const secondsPerBravePage = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
   for (const focusedWindow of windows) {
+    if (stretchlyAppIds.has(focusedWindow.appId)) continue
     const name = entryName(focusedWindow, desktopNames)
     const sitePartSecondsByName = secondsPerSitePart.get(name)
     if (focusedWindow.appId === braveAppId && sitePartSecondsByName) {
@@ -280,22 +404,26 @@ function withDuration ({ name, seconds, parts }) {
   return entry
 }
 
-// Returns the entries the break window lists: the top 15 of 10 minutes or more, then the
-// rest as Other once it reaches a minute, since durations round down to whole minutes.
-function listedUsage (windows) {
+// Returns the entries the break window lists, in seconds: the top 15 of 10 minutes or more,
+// then the rest as Other once it reaches a minute, since durations round down to whole minutes.
+export function listedEntries (windows) {
   const ranked = rankedUsage(windows)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
   const restSeconds = ranked.filter(entry => !listed.includes(entry)).reduce((total, entry) => total + entry.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: 'Other', seconds: restSeconds })
-  return listed.map(withDuration)
+  if (restSeconds >= 60) listed.push({ name: otherEntryName, seconds: restSeconds })
+  return listed
 }
 
-function durationText (seconds) {
+function listedUsage (windows) {
+  return listedEntries(windows).map(withDuration)
+}
+
+export function durationText (seconds) {
   const minutes = Math.floor(seconds / 60)
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-function clockText (epochMilliseconds) {
+export function clockText (epochMilliseconds) {
   const time = new Date(epochMilliseconds)
   return `${padded(time.getHours())}:${padded(time.getMinutes())}`
 }
@@ -311,7 +439,8 @@ function staleWarning (lastLineTime, midnight, lastBreakEnded) {
 }
 
 // Returns today's active time and listed entries, or a warning when the log is missing
-// or stale. lastBreakEnded is when the last real break or this run started, or null.
+// or stale. lastBreakEnded is when the last real break since work started ended, else when
+// work (or, without a work start, this run) started, or null.
 export function todaysFocusUsage ({ focusLogPath = defaultFocusLogPath, midnight, lastBreakEnded }) {
   const { lines, lastLineTime } = readFocusLogSince(focusLogPath, midnight)
   const warning = staleWarning(lastLineTime, midnight, lastBreakEnded)
