@@ -407,11 +407,16 @@ export default class TaskHours {
     const leftOutIntervals = storedDay.leftOut
       ? storedDay.leftOut.map(({ from, until }) => ({ from: timeOnDate(date, from), until: timeOnDate(date, until) }))
       : proposedIntervals
+    // Today a stretch shows only what has happened by now; an edited one also carries what was
+    // typed, so saving the list again keeps a stretch planned past now.
+    const shownUntil = isToday ? now : Infinity
     const leftOut = {
       edited: Boolean(storedDay.leftOut),
-      stretches: leftOutIntervals.map(({ from, until }) => {
-        const seconds = (until - from) / 1000
-        return { from: clockText(from), until: clockText(until), seconds, duration: durationText(seconds) }
+      stretches: leftOutIntervals.map(({ from, until }, index) => {
+        const shown = { from: Math.min(from, shownUntil), until: Math.min(until, shownUntil) }
+        const seconds = (shown.until - shown.from) / 1000
+        const stretch = { from: clockText(shown.from), until: clockText(shown.until), seconds, duration: durationText(seconds) }
+        return storedDay.leftOut ? { ...stretch, typed: storedDay.leftOut[index] } : stretch
       })
     }
     const breakSeconds = (storedDay.breakMinutes ?? 0) * 60
@@ -419,12 +424,12 @@ export default class TaskHours {
       ? null
       : { seconds: breakSeconds, duration: durationText(breakSeconds), loggedAwayDuration: durationText(intervalsSeconds(proposedIntervals)) }
     // Today from Start to now, whatever End says; the left-out time comes off as it does for the
-    // day total, and Not work stays in.
+    // day total, proposed up to now rather than End, and Not work stays in.
     const daySoFar = isToday && startTime !== null && startTime <= now
       ? withDurations({
         spanSeconds: (now - startTime) / 1000,
         withoutBreaksSeconds: breaks === null
-          ? intervalsSeconds(workingIntervals(startTime, now, leftOutIntervals))
+          ? intervalsSeconds(workingIntervals(startTime, now, storedDay.leftOut ? leftOutIntervals : proposedLeftOut(awayFromWork, startTime, now)))
           : Math.max(0, (now - startTime) / 1000 - breakSeconds)
       })
       : null

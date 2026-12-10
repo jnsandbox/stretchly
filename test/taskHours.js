@@ -510,7 +510,10 @@ describe('the task-hours day total and booked hours', () => {
     const edited = taskHours().dayResult()
     expect(edited.leftOut).toEqual({
       edited: true,
-      stretches: [{ from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m' }, { from: '12:30', until: '13:15', seconds: 2700, duration: '45m' }]
+      stretches: [
+        { from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m', typed: { from: '12:00', until: '13:00' } },
+        { from: '12:30', until: '13:15', seconds: 2700, duration: '45m', typed: { from: '12:30', until: '13:15' } }
+      ]
     })
     // Overlapping stretches leave out their overlap once: 9h less 12:00 to 13:15.
     expect(edited.dayTotal).toMatchObject({ leftOutSeconds: 4500, workSeconds: 27900, bookedHours: 7.75 })
@@ -583,7 +586,7 @@ describe('the task-hours day total and booked hours', () => {
     module.setBreaks({ date, breaks: '' })
     const cleared = module.dayResult()
     expect(cleared.breaks).toBeNull()
-    expect(cleared.leftOut.stretches).toEqual([{ from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m' }])
+    expect(cleared.leftOut.stretches).toEqual([{ from: '12:00', until: '13:00', seconds: 3600, duration: '1h 0m', typed: { from: '12:00', until: '13:00' } }])
     expect(cleared.dayTotal).toMatchObject({ leftOutSeconds: 3600, breakSeconds: 0, workSeconds: 27000 })
   })
 
@@ -739,6 +742,21 @@ describe('the hours booked so far today', () => {
     expect(bookedHoursPerTask(result)).toEqual({ Tooling: 3 })
   })
 
+  it('shows an edited left-out stretch running past now cut at now, keeping what was typed', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.setStart({ date, start: '08:00' })
+    module.setLeftOut({ date, stretches: [{ from: '09:00', until: '09:30' }, { from: '11:30', until: '13:00' }] })
+
+    const result = module.dayResult()
+    expect(result.leftOut.stretches).toEqual([
+      { from: '09:00', until: '09:30', seconds: 1800, duration: '30m', typed: { from: '09:00', until: '09:30' } },
+      { from: '11:30', until: '12:00', seconds: 1800, duration: '30m', typed: { from: '11:30', until: '13:00' } }
+    ])
+    expect(result.dayTotal).toMatchObject({ spanSeconds: 14400, leftOutSeconds: 3600, workSeconds: 10800 })
+  })
+
   it('takes an empty Start today as the log\'s first input and says so, while a typed Start or End wins', async () => {
     await writeFocusLog([
       event('07:52:00', 'unlock'),
@@ -798,6 +816,20 @@ describe('the day so far', () => {
 
     module.setBreaks({ date, breaks: '1.5h' })
     expect(module.dayResult().daySoFar).toMatchObject({ spanSeconds: 21600, withoutBreaksSeconds: 16200 })
+  })
+
+  it('takes off away time after a typed End that is earlier than now', async () => {
+    await writeFocusLog([
+      focus('06:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      event('10:30:00', 'lock'),
+      event('11:30:00', 'unlock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.setStart({ date, start: '06:00' })
+    module.setEnd({ date, end: '10:00' })
+
+    expect(module.dayResult().daySoFar).toMatchObject({ spanSeconds: 21600, withoutBreaksSeconds: 18000 })
   })
 
   it('is unknown today with no Start and no first input', async () => {
