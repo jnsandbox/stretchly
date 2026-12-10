@@ -139,43 +139,12 @@ class BreaksPlanner extends EventEmitter {
     this.postponesOfCurrentBreak = 0
     this.keptBreak = null
     if (this.scheduler) this.scheduler.cancel()
-    const shouldBreak = this.settings.get('break')
-    const shouldMicrobreak = this.settings.get('microbreak')
-    const interval = intervalBetweenBreaks(this.settings)
-    const breakNotification = this.settings.get('breakNotification')
-    const breakNotificationInterval = this.settings.get('breakNotificationInterval')
-    const microbreakNotification = this.settings.get('microbreakNotification')
-    const microbreakNotificationInterval = this.settings.get('microbreakNotificationInterval')
-    if (!shouldBreak && shouldMicrobreak) {
-      if (microbreakNotification) {
-        this.scheduler = new Scheduler(() => this.emit('startMicrobreakNotification'), interval - microbreakNotificationInterval, 'startMicrobreakNotification')
-      } else {
-        this.scheduler = new Scheduler(() => this.emit('startMicrobreak'), interval, 'startMicrobreak')
-      }
-    } else if (shouldBreak && !shouldMicrobreak) {
-      if (breakNotification) {
-        this.scheduler = new Scheduler(() => this.emit('startBreakNotification'), interval - breakNotificationInterval, 'startBreakNotification')
-      } else {
-        this.scheduler = new Scheduler(() => this.emit('startBreak'), interval, 'startBreak')
-      }
-    } else if (shouldBreak && shouldMicrobreak) {
-      this.breakNumber = this.breakNumber + 1
-      const breakInterval = this.settings.get('breakInterval') + 1
-      if (this.breakNumber % breakInterval === 0) {
-        if (breakNotification) {
-          this.scheduler = new Scheduler(() => this.emit('startBreakNotification'), interval - breakNotificationInterval, 'startBreakNotification')
-        } else {
-          this.scheduler = new Scheduler(() => this.emit('startBreak'), interval, 'startBreak')
-        }
-      } else {
-        if (microbreakNotification) {
-          this.scheduler = new Scheduler(() => this.emit('startMicrobreakNotification'), interval - microbreakNotificationInterval, 'startMicrobreakNotification')
-        } else {
-          this.scheduler = new Scheduler(() => this.emit('startMicrobreak'), interval, 'startMicrobreak')
-        }
-      }
+    if (this.settings.get('break') && this.settings.get('microbreak')) this.breakNumber += 1
+    if (this._scheduledBreakType === undefined) {
+      this._planScheduler()
+      return
     }
-    this._planScheduler()
+    this._planBreakIn(intervalBetweenBreaks(this.settings))
   }
 
   nextBreakAfterNotification () {
