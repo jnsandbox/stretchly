@@ -130,9 +130,9 @@ function bookedHoursField (task, date, actions) {
   const field = document.createElement('input')
   field.type = 'text'
   field.classList.add('booked')
-  const storedText = task.handSetHours === null ? '' : String(task.handSetHours)
+  const storedText = task.handSetHours === null ? '' : bookedText(task.handSetHours)
   field.value = storedText
-  field.placeholder = task.bookedHours.toFixed(2)
+  field.placeholder = bookedText(task.bookedHours)
   field.title = 'Type hours to fix this task\'s booked hours; empty it to go back to its share.'
   let finished = false
   const save = () => {
