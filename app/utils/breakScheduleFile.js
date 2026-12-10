@@ -20,8 +20,7 @@ export function writeSavedSchedule (filePath, schedule) {
 
 const saveIntervalMilliseconds = 60 * 1000
 
-// Saves on every change and once a minute, so after a crash the last write dates when
-// Stretchly closed within a minute. The returned stop saves once more and then no more,
+// Saving once a minute dates a crash within a minute. The returned stop saves a last time,
 // so windows closing on the way out change nothing.
 export function keepScheduleSaved ({ breakPlanner, filePath, onError }) {
   const save = () => {

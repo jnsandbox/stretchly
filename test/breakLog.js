@@ -243,6 +243,49 @@ describe('breakLog', () => {
     expect((await readLogLinesWithoutTime()).at(-1)).toEqual({ event: 'resumed', paused_minutes: 20 })
   })
 
+  it('ends a pause carried across a restart with a resumed line measured from when breaks stopped', async () => {
+    await writeFile(logFilePath, [
+      '{"time":"2026-10-20T08:30:00.000+02:00","event":"paused","break_type":"mini","pause_minutes":60}',
+      '{"time":"2026-10-20T08:40:00.000+02:00","event":"paused","break_type":null,"pause_minutes":90}',
+      '{"time":"2026-10-20T08:50:00.000+02:00","event":"quit","minutes_to_next_break":null}'
+    ].join('\n') + '\n')
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.recordStart()
+    breakLog.noteCarriedPause()
+    vi.advanceTimersByTime(30 * 60 * 1000)
+    breakLog.recordResumed()
+    expect((await readLogLinesWithoutTime()).slice(3)).toEqual([
+      { event: 'start', previous_run_ended_cleanly: true },
+      { event: 'resumed', paused_minutes: 75 }
+    ])
+  })
+
+  it('measures a carried pause from its own paused line, past an earlier timed pause that ran out unrecorded', async () => {
+    await writeFile(logFilePath, [
+      '{"time":"2026-10-20T07:00:00.000+02:00","event":"paused","break_type":"mini","pause_minutes":30}',
+      '{"time":"2026-10-20T08:45:00.000+02:00","event":"paused","break_type":"mini","pause_minutes":60}'
+    ].join('\n') + '\n')
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.recordStart()
+    breakLog.noteCarriedPause()
+    vi.advanceTimersByTime(30 * 60 * 1000)
+    breakLog.recordResumed()
+    expect((await readLogLinesWithoutTime()).at(-1)).toEqual({ event: 'resumed', paused_minutes: 60 })
+  })
+
+  it('measures a carried pause from the start when the log holds no open pause', async () => {
+    await writeFile(logFilePath, [
+      '{"time":"2026-10-20T08:30:00.000+02:00","event":"paused","break_type":"mini","pause_minutes":60}',
+      '{"time":"2026-10-20T08:40:00.000+02:00","event":"resumed","paused_minutes":10}'
+    ].join('\n') + '\n')
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.recordStart()
+    breakLog.noteCarriedPause()
+    vi.advanceTimersByTime(30 * 60 * 1000)
+    breakLog.recordResumed()
+    expect((await readLogLinesWithoutTime()).at(-1)).toEqual({ event: 'resumed', paused_minutes: 30 })
+  })
+
   it('writes a natural break clearing the schedule with the break it cleared', async () => {
     new BreakLog(logFilePath).recordNaturalBreakCleared({ scheduledBreakType: 'long' })
     expect(await readLogLinesWithoutTime()).toEqual([

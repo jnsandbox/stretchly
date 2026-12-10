@@ -60,6 +60,7 @@ describe('scheduleOnRestart', () => {
   it('starts a full interval when there is no saved schedule', () => {
     const decision = scheduleOnRestart({ savedSchedule: null, focusLogLines: [], settings, startTime })
     expect(decision.nextBreak).toBe(null)
+    expect(decision.closedTimeCountedAsBreak).toBe(false)
   })
 
   it.each([
@@ -121,6 +122,7 @@ describe('scheduleOnRestart', () => {
     const savedSchedule = savedAt(startTime - 5 * oneMinute, { dueAt: startTime + 30 * oneMinute })
     const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
     expect(decision.nextBreak).toBe(null)
+    expect(decision.closedTimeCountedAsBreak).toBe(true)
   })
 
   it('keeps the schedule when closed for under the natural-break time with no focus-log lines', () => {
@@ -136,6 +138,33 @@ describe('scheduleOnRestart', () => {
     expect(decision.nextBreak.dueAt).toBe(startTime + 2 * oneMinute)
   })
 
+  describe('when idle, Do Not Disturb or an app exclusion cleared the schedule before Stretchly closed', () => {
+    const closedAt = startTime - 60 * oneMinute
+    const clearedSchedule = { writtenAt: new Date(closedAt).toISOString(), nextBreak: null, pause: null }
+
+    it('records a break found in the focus log and starts the schedule over from its end', () => {
+      const stretchEnd = startTime - 5 * oneMinute
+      const focusLogLines = [focusLine(closedAt - 10 * oneMinute, 'idle_start'), focusLine(stretchEnd, 'idle_end')]
+      const decision = scheduleOnRestart({ savedSchedule: clearedSchedule, focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual(freshCycleAfter(stretchEnd))
+      expect(decision.awayBreak).toEqual({ endedAt: stretchEnd, awayMilliseconds: 65 * oneMinute + 20 * 1000, cause: 'idle' })
+    })
+
+    it('brings the started-over first break one postpone time after the start when it came due while closed', () => {
+      const stretchEnd = closedAt + 10 * oneMinute
+      const focusLogLines = [focusLine(closedAt + oneMinute, 'lock'), focusLine(stretchEnd, 'unlock')]
+      const decision = scheduleOnRestart({ savedSchedule: clearedSchedule, focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual({ ...freshCycleAfter(stretchEnd), dueAt: startTime + 2 * oneMinute })
+    })
+
+    it('starts a full interval when the focus log shows no break', () => {
+      const focusLogLines = [focusLine(closedAt + oneMinute, 'focus')]
+      const decision = scheduleOnRestart({ savedSchedule: clearedSchedule, focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toBe(null)
+      expect(decision.awayBreak).toBe(null)
+    })
+  })
+
   describe('when paused at quit', () => {
     it('carries on a pause whose end is after the start until that end', () => {
       const endsAt = startTime + 10 * oneMinute
@@ -144,7 +173,8 @@ describe('scheduleOnRestart', () => {
       expect(decision).toEqual({
         nextBreak: null,
         pause: { endsAt, resumesFrom: { millisecondsLeft: 3 * oneMinute, breakType: 'mini', cyclePlace: cyclePlace(), keptBreak: null } },
-        awayBreak: null
+        awayBreak: null,
+        closedTimeCountedAsBreak: false
       })
     })
 
@@ -155,7 +185,8 @@ describe('scheduleOnRestart', () => {
       expect(decision).toEqual({
         nextBreak: { dueAt: endsAt + 3 * oneMinute, breakType: 'mini', cyclePlace: cyclePlace(), keptBreak: null },
         pause: null,
-        awayBreak: null
+        awayBreak: null,
+        closedTimeCountedAsBreak: false
       })
     })
 
@@ -169,7 +200,7 @@ describe('scheduleOnRestart', () => {
       const endsAt = startTime + 10 * oneMinute
       const savedSchedule = pausedAt(startTime - 5 * oneMinute, { endsAt, millisecondsLeft: 3 * oneMinute })
       const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
-      expect(decision).toEqual({ nextBreak: null, pause: { endsAt, resumesFrom: null }, awayBreak: null })
+      expect(decision).toEqual({ nextBreak: null, pause: { endsAt, resumesFrom: null }, awayBreak: null, closedTimeCountedAsBreak: true })
     })
   })
 
@@ -307,7 +338,7 @@ describe('scheduleOnRestart', () => {
       ]
       const savedSchedule = savedLongBreakClosedAt(closedAt)
       const decision = scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
-      expect(decision).toEqual({ nextBreak: { ...savedSchedule.nextBreak, dueAt: startTime + 40 * oneMinute }, pause: null, awayBreak: null })
+      expect(decision).toEqual({ nextBreak: { ...savedSchedule.nextBreak, dueAt: startTime + 40 * oneMinute }, pause: null, awayBreak: null, closedTimeCountedAsBreak: false })
     })
 
     it('starts over with a Long break a whole cycle later when Mini breaks are off', () => {

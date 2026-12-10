@@ -51,6 +51,15 @@ describe('breaksPlanner', () => {
     expect(breaksPlanner.postponesOfCurrentBreak).toBe(0)
   })
 
+  it('refuses to postpone a scheduled Long break that used its postpone limit', () => {
+    breaksPlanner.nextBreak()
+    breaksPlanner.nextBreak()
+    expect(breaksPlanner.plannedBreakType).toBe('long')
+    expect(breaksPlanner.canPostponeCurrentBreak).toBe(true)
+    breaksPlanner.postponeCurrentBreak()
+    expect(breaksPlanner.canPostponeCurrentBreak).toBe(false)
+  })
+
   it('plans a Mini break first', () => {
     expect(breaksPlanner.plannedBreakType).toBe('mini')
   })
@@ -114,8 +123,6 @@ describe('breaksPlanner', () => {
     expect(breakStarts).toEqual([['mini', true]])
   })
 
-  // A break started early shown again after a pause or a restart: its first showing wrote the
-  // started-early line.
   function recordStartArguments (planner) {
     const startArguments = []
     planner.on('startMicrobreak', (start) => startArguments.push(['mini', start]))
@@ -123,6 +130,8 @@ describe('breaksPlanner', () => {
     return startArguments
   }
 
+  // A break started early shown again after a pause or a restart: its first showing wrote the
+  // started-early line.
   it('starts a break started early shown again after a pause as started early and shown again', () => {
     breaksPlanner.on('resumeBreaks', () => breaksPlanner.resume())
     const startArguments = recordStartArguments(breaksPlanner)
@@ -367,7 +376,7 @@ describe('breaksPlanner', () => {
       loadedPlanner.clear()
     })
 
-    it('gives the same Long break and keeps its place in the mini/Long cycle', () => {
+    it('gives the same Long break and keeps its place in the Mini/Long cycle', () => {
       breaksPlanner.nextBreak()
       breaksPlanner.nextBreak()
       expect(breaksPlanner.plannedBreakType).toBe('long')
@@ -526,6 +535,15 @@ describe('breaksPlanner', () => {
       breaksPlanner.postponeCurrentBreak()
       vi.advanceTimersByTime(5 * oneMinute)
       expect(breakEvents).toEqual([['long', 7], ['mini warning', 11], ['mini', 12]])
+    })
+
+    it('brings the Mini break that was due at the end of a Mini break started early when its postpone ends later', () => {
+      vi.advanceTimersByTime(8.5 * oneMinute)
+      breaksPlanner.skipToMicrobreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(2 * oneMinute)
+      expect(breakEvents).toEqual([['mini', 8.5], ['mini warning', 9.5], ['mini', 10.5]])
     })
 
     it('brings the Long break that was due at its time when skipped ahead to a Mini break', () => {
