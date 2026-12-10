@@ -101,7 +101,7 @@ function drawLeftOut ({ date, leftOut, breaks }) {
       if (fromField.value === '' || untilField.value === '') return
       save([...current, { from: fromField.value, until: untilField.value }])
     }
-    list.append(fromField, untilField, cell('', 'duration'), cell('', 'done'))
+    list.append(fromField, untilField, cell('', 'duration'), cell(''))
   } else if (current.length === 0) {
     list.append(cell(leftOut.edited ? 'Nothing left out.' : 'No away spell of 30 minutes or more between Start and End.', 'empty'))
   }

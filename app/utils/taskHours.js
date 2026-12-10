@@ -159,10 +159,13 @@ export default class TaskHours {
   // The way back from the conversion to tasks per day, so the first copy is the one kept. Without
   // it the conversion does not go ahead.
   #copyBeforePerDayTasks () {
-    if (this.backupFolder === null) return
+    if (this.backupFolder === null) {
+      throw new Error(`Not giving each day its own tasks in ${this.filePath}: no backup folder to copy it to first.`)
+    }
     const copyPath = join(this.backupFolder, 'task-hours-before-per-day-tasks.json')
     const failed = (error) => new Error(`Could not copy ${this.filePath} to ${copyPath} before giving each day its own tasks: ${error.message}`)
-    // Kept apart from the copy, whose EEXIST means the copy is already there and the folder's does not.
+    // Made in a step of its own: EEXIST from the copy means the copy is already kept, but EEXIST
+    // from making the folder means a file stands in its place.
     try {
       mkdirSync(this.backupFolder, { recursive: true })
     } catch (error) {
@@ -651,7 +654,9 @@ function withTasksPerDay ({ tasks, days }) {
     const dayTasks = tasks.filter(task => chosen.has(task.id)).map(({ id, description }) => ({ id, description }))
     return [date, dayTasks.length > 0 ? { ...day, tasks: dayTasks } : day]
   }))
-  return { lastTaskId: tasks.reduce((highest, task) => Math.max(highest, task.id), 0), days: convertedDays }
+  // Past every ID a day points at too, so a new task never takes one an old assignment still holds.
+  const usedIds = [...tasks.map(task => task.id), ...Object.values(days).flatMap(day => [...taskIdsChosenOn(day)])]
+  return { lastTaskId: Math.max(0, ...usedIds), days: convertedDays }
 }
 
 // The tasks a stored day assigns an entry, chat or site part to or hand-sets hours for.

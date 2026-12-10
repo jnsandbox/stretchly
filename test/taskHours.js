@@ -1006,8 +1006,9 @@ describe('the tasks of a day', () => {
 
     expect(() => module.renameTask({ date: '2026-10-20', task: tooling.id, description: 'Review' })).toThrow('A task "Review" already exists on 2026-10-20.')
     expect(descriptions(module.dayResult())).toEqual(['Review', 'Tooling'])
-    // Renaming a task to its own description changes nothing.
-    module.renameTask({ date: '2026-10-20', task: tooling.id, description: 'Tooling' })
+    // Renaming a task to its own description is no clash with itself.
+    expect(() => module.renameTask({ date: '2026-10-20', task: tooling.id, description: 'Tooling' })).not.toThrow()
+    expect(descriptions(module.dayResult())).toEqual(['Review', 'Tooling'])
   })
 
   it('removes a task with its assignments that day, on entries, chats and site parts, and its hand-set hours, leaving other days alone', async () => {
@@ -1124,6 +1125,19 @@ describe('converting a task-hours file with one list of tasks for the whole file
     await writeFile(backupFolder(), '')
     expect(() => convertingTaskHours().dayResult()).toThrow('Could not copy')
     expect(await readFile(taskHoursPath, 'utf8')).toBe(oldFile)
+  })
+
+  it('leaves the old file as it is when no backup folder is given to copy it to', async () => {
+    expect(() => taskHours().dayResult()).toThrow('no backup folder')
+    expect(await readFile(taskHoursPath, 'utf8')).toBe(oldFile)
+  })
+
+  it('numbers a task added later past every ID a day still points at, even one missing from the old list of tasks', async () => {
+    const old = JSON.parse(oldFile)
+    old.days['2026-10-17'] = { assignments: { Terminal: { task: 9, chats: {}, parts: {} } }, handSetQuartersPerTask: { 8: 4 } }
+    await writeFile(taskHoursPath, JSON.stringify(old))
+
+    expect(convertingTaskHours().addTask({ description: 'New' }).id).toBe(10)
   })
 })
 

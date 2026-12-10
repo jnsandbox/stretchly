@@ -193,7 +193,6 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
       continue
     }
     const name = savedTextField(task.description, actions, (typed) => window.taskHours.renameTask({ date, task: task.id, description: typed }))
-    name.classList.add('task-name')
     name.title = 'Type to rename the task on this day.'
     const removeButton = document.createElement('button')
     removeButton.textContent = 'Remove'
@@ -210,14 +209,16 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
 function addTaskField (date, actions) {
   const field = document.createElement('input')
   field.type = 'text'
-  field.classList.add('add-task')
   field.placeholder = 'Add task, then Enter'
   field.onkeydown = async (event) => {
     if (event.key === 'Escape') field.value = ''
     if (event.key !== 'Enter' || field.value.trim() === '') return
     addingTask = true
-    await actions.change(() => window.taskHours.addTask({ date, description: field.value }))
-    addingTask = false
+    try {
+      await actions.change(() => window.taskHours.addTask({ date, description: field.value }))
+    } finally {
+      addingTask = false
+    }
   }
   if (addingTask) setTimeout(() => field.focus(), 0)
   return field
