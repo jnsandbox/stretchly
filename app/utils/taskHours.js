@@ -538,8 +538,7 @@ export default class TaskHours {
     const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - fixedTotal) : 0
     dayTotal.handSetAndCallsExceed = complete && fixedTotal > dayTotal.bookedQuarters
     // With no task to split it over, the rest of the day total would vanish from the tasks unnoticed.
-    dayTotal.bookedToNoTask = restQuarters > 0 && shares.every(share => share === 0)
-    dayTotal.noTaskHours = dayTotal.bookedToNoTask ? hoursOf(restQuarters) : 0
+    dayTotal.noTaskHours = shares.every(share => share === 0) ? hoursOf(restQuarters) : 0
     const quartersPerTask = bookedQuarters(restQuarters, shares)
     const tasks = listedTasks.map((task, index) => {
       const seconds = secondsPerTask.get(task.id) || 0
