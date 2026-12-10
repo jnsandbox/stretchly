@@ -69,7 +69,7 @@ body.break-health-mode {
   margin-top: 60px;
 }
 
-/* The day line's parts stand on lines of their own, spaced apart so the line reads calmly. */
+/* The day's three lines are spaced apart so they read calmly. */
 .break-text > .break-day-line {
   margin: 0;
 }
