@@ -36,7 +36,8 @@ import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
 import TaskHours from './utils/taskHours.js'
 import { keepScheduleSaved, readSavedSchedule } from './utils/breakScheduleFile.js'
-import { scheduleOnRestart } from './utils/restartSchedule.js'
+import { closedAt, scheduleOnRestart } from './utils/restartSchedule.js'
+import { defaultFocusLogPath, readFocusLogSince } from './utils/focusLogSummary.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -233,21 +234,27 @@ function breakScheduleFilePath () {
   return join(app.getPath('userData'), 'break-schedule.json')
 }
 
-// Picks up the schedule saved before Stretchly last closed. No focus-log lines are passed,
-// so the restart rule decides from the closed time alone.
-function planFirstBreak () {
-  const decision = scheduleOnRestart({
-    savedSchedule: readSavedSchedule(breakScheduleFilePath()),
-    focusLogLines: [],
-    settings,
-    startTime: Date.now()
-  })
+// Decides the schedule from the one saved before Stretchly last closed and the focus log
+// for the time it was closed, read from before that time so a stretch away is measured whole.
+function scheduleDecidedAtStart () {
+  const startTime = Date.now()
+  const savedSchedule = readSavedSchedule(breakScheduleFilePath())
+  const closedAtMilliseconds = closedAt(savedSchedule)
+  const focusLogLines = Number.isNaN(closedAtMilliseconds) ? [] : readFocusLogSince(defaultFocusLogPath, closedAtMilliseconds, startTime).lines
+  return scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
+}
+
+function planFirstBreak (decision) {
   breakPlanner.restoreSchedule(decision)
+  const awaySource = decision.awayBreak
+    ? `after a break away (${decision.awayBreak.cause}) while closed, ended at ${new Date(decision.awayBreak.endedAt).toISOString()}`
+    : null
   if (decision.pause) {
-    const pauseEnd = decision.pause.endsAt === null ? 'with no end' : `until ${new Date(decision.pause.endsAt).toISOString()}`
-    log.info(`Stretchly: keeping the saved pause, ${pauseEnd}`)
+    const pauseEnd = `keeping the saved pause until ${new Date(decision.pause.endsAt).toISOString()}`
+    log.info(`Stretchly: ${pauseEnd}${awaySource ? `, breaks start over at its end ${awaySource}` : ''}`)
   } else if (decision.nextBreak) {
-    log.info(`Stretchly: keeping the saved schedule, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
+    const scheduleSource = awaySource ? `starting breaks over ${awaySource}` : 'keeping the saved schedule'
+    log.info(`Stretchly: ${scheduleSource}, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
   } else {
     log.info('Stretchly: starting a full interval, no saved schedule to keep')
   }
@@ -380,11 +387,6 @@ async function initialize (isAppStart = true) {
       })
     })
   }
-  // After the settings store, which creates the userData folder on a first run.
-  if (!breakLog) {
-    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
-    breakLog.recordStart()
-  }
   if (!taskHours) {
     taskHours = new TaskHours({
       filePath: join(app.getPath('userData'), 'task-hours.json'),
@@ -392,9 +394,15 @@ async function initialize (isAppStart = true) {
       focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
     })
   }
+  // After the settings store, which creates the userData folder on a first run. The schedule
+  // is decided before the start line, which a break found in the focus log must precede.
   if (!breakPlanner) {
+    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
+    const restartDecision = scheduleDecidedAtStart()
+    if (restartDecision.awayBreak) breakLog.recordFoundAwayBreak(restartDecision.awayBreak)
+    breakLog.recordStart()
     breakPlanner = new BreaksPlanner(settings)
-    planFirstBreak()
+    planFirstBreak(restartDecision)
     breakPlanner.on('startMicrobreakNotification', () => { startMicrobreakNotification() })
     breakPlanner.on('startBreakNotification', () => { startBreakNotification() })
     breakPlanner.on('startMicrobreak', (start) => { startMicrobreak(start) })
@@ -819,8 +827,9 @@ function getBlurredBackgroundWindowOptions () {
   }
 }
 
-// startedEarly is set when a skip ahead brought this break on.
-function startMicrobreak ({ startedEarly = false } = {}) {
+// startedEarly is set when a skip ahead brought this break on; shownAgain when it shows
+// again after a pause or a restart.
+function startMicrobreak ({ startedEarly = false, shownAgain = false } = {}) {
   // don't start another break if break running
   if (microbreakWins) {
     log.warn('Stretchly: Mini break already running, not starting Mini break')
@@ -835,7 +844,7 @@ function startMicrobreak ({ startedEarly = false } = {}) {
 
   const modalPath = 'file://' + join(__dirname, '/microbreak.html')
   microbreakWins = []
-  breakLog.noteBreakShown({ breakType: 'mini', startedEarly })
+  breakLog.noteBreakShown({ breakType: 'mini', startedEarly, shownAgain })
 
   const idea = nextIdea || (settings.get('ideas') ? microbreakIdeas.randomElement : [''])
   nextIdea = null
@@ -990,7 +999,7 @@ function startMicrobreak ({ startedEarly = false } = {}) {
   }
 }
 
-function startBreak ({ startedEarly = false } = {}) {
+function startBreak ({ startedEarly = false, shownAgain = false } = {}) {
   if (breakWins) {
     log.warn('Stretchly: Long break already running, not starting Long break')
     return
@@ -1007,7 +1016,7 @@ function startBreak ({ startedEarly = false } = {}) {
 
   const modalPath = 'file://' + join(__dirname, '/break.html')
   breakWins = []
-  breakLog.noteBreakShown({ breakType: 'long', startedEarly })
+  breakLog.noteBreakShown({ breakType: 'long', startedEarly, shownAgain })
 
   const { headline, dayLines, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
   // The window draws the day's lines where a text given on the command line would go.

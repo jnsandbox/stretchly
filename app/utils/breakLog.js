@@ -31,15 +31,20 @@ function secondsToOneDecimal (milliseconds) {
   return Math.round(milliseconds / 100) / 10
 }
 
-// With no earlier line there was no earlier run to end badly.
+// With no earlier line there was no earlier run to end badly. A break found in the focus
+// log at this start is written before the start line, so the previous run ended before it.
 function previousRunEndedCleanly (previousContents) {
-  const lastLine = previousContents.trimEnd().split('\n').at(-1)
-  if (lastLine === '') return true
-  try {
-    return JSON.parse(lastLine).event === 'quit'
-  } catch {
-    return false
+  if (previousContents.trimEnd() === '') return true
+  const previousLines = previousContents.trimEnd().split('\n')
+  for (let index = previousLines.length - 1; index >= 0; index--) {
+    try {
+      const line = JSON.parse(previousLines[index])
+      if (!line.found_on_restart) return line.event === 'quit'
+    } catch {
+      return false
+    }
   }
+  return true
 }
 
 // record… methods append a line; note… methods only update what later lines report.
@@ -52,10 +57,11 @@ export default class BreakLog {
 
   // breakType is 'mini' or 'long'. Break events and a quit read the popup shown last.
   // startedEarly marks a break a skip ahead brought on, as opposed to the schedule; it
-  // writes a line, so a skip whose break never starts leaves none.
-  noteBreakShown ({ breakType, startedEarly = false }) {
-    this.shownBreak = { breakType, shownAt: Date.now() }
-    if (startedEarly) {
+  // writes a line, so a skip whose break never starts leaves none. shownAgain marks one shown
+  // again after a pause or a restart, whose first showing wrote that line.
+  noteBreakShown ({ breakType, startedEarly = false, shownAgain = false }) {
+    this.shownBreak = { breakType, shownAt: Date.now(), startedEarly }
+    if (startedEarly && !shownAgain) {
       this._append({ event: 'started_early', break_type: breakType })
     }
   }
@@ -135,6 +141,14 @@ export default class BreakLog {
     }, scheduledBreakType)
   }
 
+  // A break taken while Stretchly was closed, found in the focus log at start. Stamped at its
+  // end, which is before the start line it is written ahead of, so the log stays in time order.
+  recordFoundAwayBreak ({ endedAt, awayMilliseconds, cause }) {
+    this._append({
+      event: breakLogEvents.awayBreak, away_seconds: Math.round(awayMilliseconds / 1000), cause, found_on_restart: true
+    }, new Date(endedAt))
+  }
+
   // stretchly never clears for idle while a popup shows, so there is no shown break to report.
   recordNaturalBreakCleared ({ scheduledBreakType }) {
     this._append({ event: 'natural_break_cleared', break_type: scheduledBreakType })
@@ -167,11 +181,12 @@ export default class BreakLog {
     this._append({
       ...fields,
       break_type: this.shownBreak?.breakType ?? null,
-      seconds_shown: this.shownBreak ? secondsToOneDecimal(Date.now() - this.shownBreak.shownAt) : null
+      seconds_shown: this.shownBreak ? secondsToOneDecimal(Date.now() - this.shownBreak.shownAt) : null,
+      ...(this.shownBreak?.startedEarly && { started_early: true })
     })
   }
 
-  _append (fields) {
-    appendFileSync(this.logFilePath, JSON.stringify({ time: localTimestamp(new Date()), ...fields }) + '\n')
+  _append (fields, time = new Date()) {
+    appendFileSync(this.logFilePath, JSON.stringify({ time: localTimestamp(time), ...fields }) + '\n')
   }
 }

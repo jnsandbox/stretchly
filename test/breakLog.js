@@ -143,6 +143,27 @@ describe('breakLog', () => {
     ])
   })
 
+  it('marks the lines of a break started early as started early', async () => {
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.noteBreakShown({ breakType: 'long', startedEarly: true })
+    vi.advanceTimersByTime(4000)
+    breakLog.recordPostponed({ previousPostpones: 0 })
+    expect(await readLogLinesWithoutTime()).toEqual([
+      { event: 'started_early', break_type: 'long' },
+      { event: 'postponed', previous_postpones: 0, break_type: 'long', seconds_shown: 4, started_early: true }
+    ])
+  })
+
+  it('writes no second started-early line for a break started early showing again, and keeps its mark', async () => {
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.noteBreakShown({ breakType: 'long', startedEarly: true, shownAgain: true })
+    vi.advanceTimersByTime(4000)
+    breakLog.recordPostponed({ previousPostpones: 0 })
+    expect(await readLogLinesWithoutTime()).toEqual([
+      { event: 'postponed', previous_postpones: 0, break_type: 'long', seconds_shown: 4, started_early: true }
+    ])
+  })
+
   it('writes a quit during a break with the break type and the seconds it was shown', async () => {
     const breakLog = new BreakLog(logFilePath)
     breakLog.noteBreakShown({ breakType: 'long' })
@@ -247,6 +268,17 @@ describe('breakLog', () => {
     new BreakLog(logFilePath).recordDoNotDisturbRestarted()
     expect(await readLogLinesWithoutTime()).toEqual([
       { event: 'do_not_disturb_restarted' }
+    ])
+  })
+
+  it('writes a break found in the focus log at its end, before the start line of the run that found it', async () => {
+    await writeFile(logFilePath, '{"time":"2026-10-20T08:50:00.000+02:00","event":"quit","minutes_to_next_break":5}\n')
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.recordFoundAwayBreak({ endedAt: Date.parse('2026-10-20T07:05:00.000Z'), awayMilliseconds: 620400, cause: 'idle' })
+    breakLog.recordStart()
+    expect((await readLogLines()).slice(1)).toEqual([
+      { time: '2026-10-20T09:05:00.000+02:00', event: 'away_break', away_seconds: 620, cause: 'idle', found_on_restart: true },
+      { time: '2026-10-20T09:15:02.042+02:00', event: 'start', previous_run_ended_cleanly: true }
     ])
   })
 

@@ -1,33 +1,78 @@
-import { settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
+import { firstBreakOfFreshCycle, settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
+import { awaySpells } from './focusLogSummary.js'
+import { lineTime } from './logLines.js'
 
-const fullInterval = { nextBreak: null, pause: null }
-
-// Takes no clock and no file, so every restart case can be tested from plain values.
-// A nextBreak and pause both null mean a full interval from the start.
-export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, startTime }) {
-  const writtenAtMilliseconds = Date.parse(savedSchedule?.writtenAt)
-  if (Number.isNaN(writtenAtMilliseconds)) return fullInterval
-  const closedMilliseconds = startTime - writtenAtMilliseconds
-  // focusLogLines holds only lines from the closed time; with none the log cannot say
-  // whether the user was away, so a closure as long as a natural break counts as one.
-  const focusLogCanAnswer = focusLogLines.length > 0
-  const closedTimeCountsAsBreak = !focusLogCanAnswer && closedMilliseconds >= settings.get('naturalBreaksInactivityResetTime')
-  const savedPause = usablePause(savedSchedule.pause, settings)
-  if (savedPause !== null && (savedPause.endsAt === null || savedPause.endsAt > startTime)) {
-    // A break during a pause leaves breaks to start over when the pause ends.
-    return { nextBreak: null, pause: closedTimeCountsAsBreak ? { ...savedPause, resumesFrom: null } : savedPause }
-  }
-  if (closedTimeCountsAsBreak) return fullInterval
-  const savedNextBreak = savedPause === null ? usableNextBreak(savedSchedule.nextBreak, settings) : breakResumedAtEndOf(savedPause)
-  if (savedNextBreak === null) return fullInterval
-  return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) }, pause: null }
+// When the saved schedule was last written, so when Stretchly closed, as epoch milliseconds;
+// NaN when it holds no time.
+export function closedAt (savedSchedule) {
+  return Date.parse(savedSchedule?.writtenAt)
 }
 
-// A pause that ended while closed picks up where it left off from the time it ended.
-function breakResumedAtEndOf ({ endsAt, resumesFrom }) {
-  if (resumesFrom === null) return null
+// No break planned and no pause, so the planner starts a full interval from the start.
+function fullInterval () {
+  return { nextBreak: null, pause: null, awayBreak: null }
+}
+
+// Takes no clock and no file, so every restart case can be tested from plain values.
+// A nextBreak and pause both null mean a full interval from the start. awayBreak is the break
+// found in the focus log, { endedAt, awayMilliseconds, cause }, for the break log, or null.
+export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, startTime }) {
+  const writtenAtMilliseconds = closedAt(savedSchedule)
+  if (Number.isNaN(writtenAtMilliseconds)) return fullInterval()
+  const savedPause = usablePause(savedSchedule.pause, settings)
+  const savedNextBreak = usableNextBreak(savedSchedule.nextBreak, settings)
+  if (savedPause === null && savedNextBreak === null) return fullInterval()
+  const closedMilliseconds = startTime - writtenAtMilliseconds
+  const naturalBreakMilliseconds = settings.get('naturalBreaksInactivityResetTime')
+  const focusLogCanAnswer = focusLogLines.some(line =>
+    lineTime(line) >= writtenAtMilliseconds && lineTime(line) < startTime)
+  let awayBreak = null
+  if (focusLogCanAnswer) {
+    const lastAwayStretch = awaySpells(focusLogLines, startTime)
+      .filter(spell => spell.until > writtenAtMilliseconds && spell.until - spell.from >= naturalBreakMilliseconds)
+      .at(-1)
+    if (lastAwayStretch) {
+      awayBreak = { endedAt: lastAwayStretch.until, awayMilliseconds: lastAwayStretch.until - lastAwayStretch.from, cause: lastAwayStretch.cause }
+    }
+  }
+  // With no line in the closed time the log cannot say whether the user was away, so a
+  // closure as long as a natural break counts as one, ending at the start.
+  const closedTimeCountsAsBreak = !focusLogCanAnswer && closedMilliseconds >= naturalBreakMilliseconds
+  if (savedPause !== null && savedPause.endsAt > startTime) {
+    // A break during a pause leaves breaks to start over when the pause ends.
+    const breakTakenDuringPause = awayBreak !== null || closedTimeCountsAsBreak
+    return { nextBreak: null, pause: breakTakenDuringPause ? { ...savedPause, resumesFrom: null } : savedPause, awayBreak }
+  }
+  if (closedTimeCountsAsBreak) return fullInterval()
+  const nextBreak = savedPause === null
+    ? (awayBreak === null ? savedNextBreak : freshCycleAfter(settings, awayBreak.endedAt))
+    : breakAfterPauseEnded(savedPause, awayBreak, settings)
+  return { nextBreak: nextBreak && { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) }, pause: null, awayBreak }
+}
+
+// A pause that ended while closed picks up where it left off from the time it ended. After
+// a break taken during it, breaks start over from its end, or from the end of a break found
+// after it.
+function breakAfterPauseEnded ({ endsAt, resumesFrom }, awayBreak, settings) {
+  if (resumesFrom === null || awayBreak !== null) {
+    return freshCycleAfter(settings, Math.max(endsAt, awayBreak?.endedAt ?? endsAt))
+  }
   const { millisecondsLeft, ...plannedBreak } = resumesFrom
   return { ...plannedBreak, dueAt: endsAt + millisecondsLeft }
+}
+
+// The first break of a fresh cycle after a break ending at breakEnd, no postpones used; null
+// when both kinds are switched off.
+function freshCycleAfter (settings, breakEnd) {
+  const firstBreak = firstBreakOfFreshCycle(settings)
+  if (firstBreak === null) return null
+  const { breakType, breakNumber, interval } = firstBreak
+  return {
+    dueAt: breakEnd + interval,
+    breakType,
+    cyclePlace: { breakNumber, postponesNumber: 0, postponesOfCurrentBreak: 0 },
+    keptBreak: null
+  }
 }
 
 // A break that came due while closed waits one postpone time of its kind, so a start never
@@ -37,11 +82,11 @@ function dueAtAfterRestart (nextBreak, settings, startTime) {
   return startTime + settings.get(`${settingsPrefixOfBreakType[nextBreak.breakType]}PostponeTime`)
 }
 
-// The saved pause with its end as milliseconds (null for no end), or null when the file
-// holds none. A resume point it cannot plan leaves breaks to start over when the pause ends.
+// The saved pause with its end as milliseconds, or null when the file holds none. A resume
+// point it cannot plan leaves breaks to start over when the pause ends.
 function usablePause (savedPause, settings) {
   if (!savedPause || typeof savedPause !== 'object') return null
-  const endsAt = savedPause.endsAt === null ? null : Date.parse(savedPause.endsAt)
+  const endsAt = Date.parse(savedPause.endsAt)
   if (Number.isNaN(endsAt)) return null
   const resumesFrom = usablePlannedBreak(savedPause.resumesFrom, settings)
   const millisecondsLeft = savedPause.resumesFrom?.millisecondsLeft

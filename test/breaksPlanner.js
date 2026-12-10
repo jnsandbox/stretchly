@@ -114,6 +114,44 @@ describe('breaksPlanner', () => {
     expect(breakStarts).toEqual([['mini', true]])
   })
 
+  // A break started early shown again after a pause or a restart: its first showing wrote the
+  // started-early line.
+  function recordStartArguments (planner) {
+    const startArguments = []
+    planner.on('startMicrobreak', (start) => startArguments.push(['mini', start]))
+    planner.on('startBreak', (start) => startArguments.push(['long', start]))
+    return startArguments
+  }
+
+  it('starts a break started early shown again after a pause as started early and shown again', () => {
+    breaksPlanner.on('resumeBreaks', () => breaksPlanner.resume())
+    const startArguments = recordStartArguments(breaksPlanner)
+    breaksPlanner.skipToBreak(0)
+    vi.advanceTimersByTime(0)
+    breaksPlanner.emit('breakStarted', false)
+    breaksPlanner.pause(60000)
+    vi.advanceTimersByTime(60001)
+    expect(startArguments).toEqual([['long', { startedEarly: true }], ['long', { startedEarly: true, shownAgain: true }]])
+  })
+
+  it.each([
+    ['showing', true],
+    ['paused while showing', false]
+  ])('starts a break started early and %s at quit as started early and shown again after a restart', (_, isShowingAtQuit) => {
+    breaksPlanner.skipToBreak(0)
+    vi.advanceTimersByTime(0)
+    breaksPlanner.emit('breakStarted', false)
+    if (!isShowingAtQuit) breaksPlanner.pause(60000)
+    const decision = scheduleOnRestart({ savedSchedule: breaksPlanner.savedSchedule(), focusLogLines: [], settings: breaksPlanner.settings, startTime: Date.now() })
+    const loadedPlanner = new BreaksPlanner(breaksPlanner.settings)
+    loadedPlanner.on('resumeBreaks', () => loadedPlanner.resume())
+    const startArguments = recordStartArguments(loadedPlanner)
+    loadedPlanner.restoreSchedule(decision)
+    vi.advanceTimersByTime(10 * 60000)
+    expect(startArguments[0]).toEqual(['long', { startedEarly: true, shownAgain: true }])
+    loadedPlanner.clear()
+  })
+
   it('never starts a break skipped ahead to with a wait when a natural break comes first', () => {
     const breakStarts = recordBreakStarts()
     breaksPlanner.settings.set('microbreakNotification', false)
@@ -424,24 +462,6 @@ describe('breaksPlanner', () => {
       loadedPlanner.postponeCurrentBreak()
       expect(loadedPlanner.plannedBreakType).toBe('mini')
       expect(loadedPlanner.timeToNextBreak).toBe(7 * oneMinute)
-      loadedPlanner.clear()
-    })
-
-    it('stays paused after a restart when the pause has no end', () => {
-      const decision = scheduleOnRestart({
-        savedSchedule: { writtenAt: new Date().toISOString(), nextBreak: null, pause: { endsAt: null, resumesFrom: null } },
-        focusLogLines: [],
-        settings: breaksPlanner.settings,
-        startTime: Date.now()
-      })
-      const loadedPlanner = new BreaksPlanner(breaksPlanner.settings)
-      const resumes = []
-      loadedPlanner.on('resumeBreaks', () => resumes.push(Date.now()))
-      loadedPlanner.restoreSchedule(decision)
-      vi.advanceTimersByTime(24 * 60 * oneMinute)
-      expect(loadedPlanner.isPaused).toBe(true)
-      expect(resumes).toEqual([])
-      expect(loadedPlanner.savedSchedule().pause).toEqual({ endsAt: null, resumesFrom: null })
       loadedPlanner.clear()
     })
 

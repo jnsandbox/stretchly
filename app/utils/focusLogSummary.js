@@ -83,11 +83,12 @@ function applyAwayEvent (openAway, line) {
 
 // The spells the user was away in any of `kinds`, by default idle, locked or suspended,
 // merged where they overlap or touch. An idle spell starts at the last input, before its
-// idle line; a spell still open runs until `until`.
+// idle line; a spell still open runs until `until`. Each spell's cause is the kind that began it.
 export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)) {
   const spells = []
   const openAway = new Set()
   let spellStart = null
+  let spellCause = null
   const isAway = () => kinds.some(kind => openAway.has(kind))
   for (const line of lines) {
     const wasAway = isAway()
@@ -95,23 +96,25 @@ export function awaySpells (lines, until, kinds = Object.values(awayStartEvents)
     const time = lineTime(line)
     if (!wasAway && isAway()) {
       spellStart = line.event === 'idle_start' ? time - idleDelayMilliseconds : time
+      spellCause = awayStartEvents[line.event]
     } else if (wasAway && !isAway()) {
-      spells.push({ from: spellStart, until: time })
+      spells.push({ from: spellStart, until: time, cause: spellCause })
     }
   }
-  if (isAway()) spells.push({ from: spellStart, until })
+  if (isAway()) spells.push({ from: spellStart, until, cause: spellCause })
   return mergedIntervals(spells)
 }
 
-// Intervals that overlap or touch joined into one, in time order.
+// Intervals that overlap or touch joined into one, in time order. A joined interval keeps
+// the other fields of the earliest it joins.
 export function mergedIntervals (intervals) {
   const merged = []
-  for (const { from, until } of [...intervals].sort((first, second) => first.from - second.from)) {
+  for (const interval of [...intervals].sort((first, second) => first.from - second.from)) {
     const previous = merged[merged.length - 1]
-    if (previous && from <= previous.until) {
-      previous.until = Math.max(previous.until, until)
+    if (previous && interval.from <= previous.until) {
+      previous.until = Math.max(previous.until, interval.until)
     } else {
-      merged.push({ from, until })
+      merged.push({ ...interval })
     }
   }
   return merged
