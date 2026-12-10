@@ -15,6 +15,11 @@ let logFolder = null
 let logFilePath = null
 let focusLogPath = null
 
+// The day line with no Start known: the break counts alone.
+function countsAlone (breakCounts) {
+  return { since: null, soFar: null, breakCounts }
+}
+
 async function writeLog (lines) {
   await writeFile(logFilePath, lines.map(line => JSON.stringify(line)).join('\n') + '\n')
 }
@@ -157,7 +162,7 @@ describe('long break window text', () => {
       { time: '2026-10-20T09:08:00.000+02:00', event: 'taken', break_type: 'long', seconds_shown: 300 }
     ])
     expect(longBreakWindowText({ logFilePath, focusLogPath }))
-      .toEqual({ headline: '52 minutes since your last break', dayLine: 'Today: 3 breaks taken · 0 postponed', warning: noFocusLog })
+      .toEqual({ headline: '52 minutes since your last break', dayLine: countsAlone('3 breaks taken · 0 postponed'), warning: noFocusLog })
   })
 
   it('counts every press of postpone, and says since you started before any break', async () => {
@@ -170,7 +175,7 @@ describe('long break window text', () => {
       { time: '2026-10-20T09:55:00.000+02:00', event: 'postponed', previous_postpones: 1, break_type: 'long', seconds_shown: 4 }
     ])
     expect(longBreakWindowText({ logFilePath, focusLogPath }))
-      .toEqual({ headline: '60 minutes since you started', dayLine: 'Today: 0 breaks taken · 2 postponed', warning: noFocusLog })
+      .toEqual({ headline: '60 minutes since you started', dayLine: countsAlone('0 breaks taken · 2 postponed'), warning: noFocusLog })
   })
 
   it('says a single break taken in the singular', async () => {
@@ -179,7 +184,7 @@ describe('long break window text', () => {
       { time: '2026-10-20T09:59:00.000+02:00', event: 'taken', break_type: 'long', seconds_shown: 300 }
     ])
     expect(longBreakWindowText({ logFilePath, focusLogPath }))
-      .toEqual({ headline: '1 minute since your last break', dayLine: 'Today: 1 break taken · 0 postponed', warning: noFocusLog })
+      .toEqual({ headline: '1 minute since your last break', dayLine: countsAlone('1 break taken · 0 postponed'), warning: noFocusLog })
   })
 })
 
@@ -204,23 +209,31 @@ describe('long break window day line', () => {
   it('says since when the typed Start, how long the day has run with and without breaks, and the break counts', async () => {
     await writeLog(threeBreaksOnePostponed)
     const day = dayResult({ start: '06:00', daySoFar: { spanDuration: '4h 0m', withoutBreaksDuration: '3h 15m' } })
-    expect(dayLine(day)).toBe('Today since 06:00: 4h 0m · 3h 15m without breaks >= 30min · 3 breaks taken · 1 postponed')
+    expect(dayLine(day)).toEqual({
+      since: 'Today since 06:00',
+      soFar: '4h 0m so far · 3h 15m without breaks >= 30min',
+      breakCounts: '3 breaks taken · 1 postponed'
+    })
   })
 
   it('says the Start is the first input when none is typed', async () => {
     await writeLog(threeBreaksOnePostponed)
     const day = dayResult({ start: null, estimatedStart: '06:01', daySoFar: { spanDuration: '3h 59m', withoutBreaksDuration: '3h 14m' } })
-    expect(dayLine(day)).toBe('Today since 06:01 (first input): 3h 59m · 3h 14m without breaks >= 30min · 3 breaks taken · 1 postponed')
+    expect(dayLine(day)).toEqual({
+      since: 'Today since 06:01 (first input)',
+      soFar: '3h 59m so far · 3h 14m without breaks >= 30min',
+      breakCounts: '3 breaks taken · 1 postponed'
+    })
   })
 
   it('gives only the break counts with no Start and no first input', async () => {
     await writeLog(threeBreaksOnePostponed)
-    expect(dayLine(dayResult({ start: null, daySoFar: null }))).toBe('Today: 3 breaks taken · 1 postponed')
+    expect(dayLine(dayResult({ start: null, daySoFar: null }))).toEqual(countsAlone('3 breaks taken · 1 postponed'))
   })
 
   it('gives only the break counts when the task-hours day could not be read', async () => {
     await writeLog(threeBreaksOnePostponed)
-    expect(dayLine(null)).toBe('Today: 3 breaks taken · 1 postponed')
+    expect(dayLine(null)).toEqual(countsAlone('3 breaks taken · 1 postponed'))
   })
 })
 
@@ -292,7 +305,7 @@ describe('long break window warning from the focus log', () => {
     ])
     expect(longBreakWindowText({ logFilePath, focusLogPath })).toEqual({
       headline: '30 minutes since your last break',
-      dayLine: 'Today: 1 break taken · 0 postponed',
+      dayLine: countsAlone('1 break taken · 0 postponed'),
       warning: 'No window data since 09:12. Is the focus-log extension running?'
     })
   })
@@ -307,7 +320,7 @@ describe('long break window warning from the focus log', () => {
       focus('09:20:00', 2, 'firefox.desktop', 'News')
     ])
     expect(longBreakWindowText({ logFilePath, focusLogPath, workStartedAt: new Date('2026-10-20T08:00:00.000+02:00').getTime() }))
-      .toEqual({ headline: '120 minutes since you started', dayLine: 'Today: 0 breaks taken · 0 postponed', warning: null })
+      .toEqual({ headline: '120 minutes since you started', dayLine: countsAlone('0 breaks taken · 0 postponed'), warning: null })
   })
 
   it('still warns across a restart when the focus log has nothing since work started', async () => {

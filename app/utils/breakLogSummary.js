@@ -65,19 +65,24 @@ function startOfToday () {
   return midnight.getTime()
 }
 
-// How long today has run, from the task-hours day result, with the break counts; without a
-// Start, typed or the log's first input, only the counts.
-function dayLineText (taskHoursDay, breakCounts) {
-  if (taskHoursDay === null || taskHoursDay.daySoFar === null) return `Today: ${breakCounts}`
-  const since = taskHoursDay.start ?? `${taskHoursDay.estimated.start} (first input)`
+// The day line's three lines: since when today counts, how long it has run with and without
+// breaks, from the task-hours day result, and the break counts. Without a Start, typed or the
+// log's first input, since and soFar are null.
+function dayLineParts (taskHoursDay, breakCounts) {
+  if (taskHoursDay === null || taskHoursDay.daySoFar === null) return { since: null, soFar: null, breakCounts }
+  const start = taskHoursDay.start ?? `${taskHoursDay.estimated.start} (first input)`
   const { spanDuration, withoutBreaksDuration } = taskHoursDay.daySoFar
-  return `Today since ${since}: ${spanDuration} · ${withoutBreaksDuration} without breaks >= 30min · ${breakCounts}`
+  return {
+    since: `Today since ${start}`,
+    soFar: `${spanDuration} so far · ${withoutBreaksDuration} without breaks >= 30min`,
+    breakCounts
+  }
 }
 
 // The counts read every line since local midnight, so a restart of stretchly keeps them.
 // focusLogPath defaults to the focus-log extension's own log. taskHoursDay is the task-hours
-// day result for today, or null when it could not be read. warning is null unless the focus log
-// is missing or stale.
+// day result for today, or null when it could not be read. dayLine is { since, soFar,
+// breakCounts }. warning is null unless the focus log is missing or stale.
 export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt = null, taskHoursDay = null }) {
   const lines = parsedLines(logFilePath)
   const sinceWorkOrBreak = timeSinceWorkOrBreak(lines, workStartedAt)
@@ -92,7 +97,7 @@ export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt 
   const warning = todaysFocusWarning({
     focusLogPath, midnight, lastBreakEnded: sinceWorkOrBreak === null ? null : sinceWorkOrBreak.since
   })
-  return { headline, dayLine: dayLineText(taskHoursDay, breakCounts), warning }
+  return { headline, dayLine: dayLineParts(taskHoursDay, breakCounts), warning }
 }
 
 // secondsText is stretchly's own lead-time text, kept when the lead time is not whole minutes.
