@@ -12,6 +12,7 @@ import { lineTime, padded } from './logLines.js'
 export const notWork = 'not-work'
 
 const listedChatSeconds = 60
+const listedEntryUnderOtherSeconds = 60
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
 const quarterHourSeconds = 15 * 60
@@ -72,23 +73,26 @@ function secondsPerChatPerEntry (stretches, entryNames, chatTitles) {
 }
 
 // The task picked for the listed chat or site part a stretch belongs to, else for its
-// entry. An entry under Other takes its own task, else Other's, and none of its chats or parts.
+// entry. An entry under Other takes its own task, else Other's, and none of its chats or
+// parts; one too short to show on Other's rows takes Other's.
 function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
+  if (entryName === null) return null
   const entry = entryByName.get(entryName)
   if (!entry) {
     const other = entryByName.get(otherEntryName)
-    const child = other && other.children.find(candidate => candidate.name === entryName)
-    return child ? child.task ?? other.task : null
+    if (!other) return null
+    const entryUnderOther = other.children.find(candidate => candidate.name === entryName)
+    return entryUnderOther?.task ?? other.task
   }
-  let child
+  let chatOrPart
   if (entry.chats && chatTitle !== null) {
-    child = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
+    chatOrPart = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
   } else if (entry.parts) {
     const part = sitePart(stretch)
     // A site's parts too short to list are gathered on its rest line.
-    child = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
+    chatOrPart = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
   }
-  return child && child.task !== null ? child.task : entry.task
+  return chatOrPart && chatOrPart.task !== null ? chatOrPart.task : entry.task
 }
 
 // The parts of `intervals` inside `bounds`.
@@ -377,14 +381,23 @@ export default class TaskHours {
       const entryAssignment = assignments[name] || emptyAssignment()
       const entry = { name, seconds, duration: durationText(seconds), task: entryAssignment.task }
       if (children) {
-        entry.children = children.map(child => ({ ...child, duration: durationText(child.seconds), task: (assignments[child.name] || emptyAssignment()).task }))
+        entry.children = children
+          .filter(child => child.seconds >= listedEntryUnderOtherSeconds)
+          .map(child => ({ ...child, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
+        if (entry.children.length > 0) entry.childKind = 'entry'
         return entry
       }
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= listedChatSeconds)
         .sort((first, second) => second.seconds - first.seconds)
-      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
-      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
+      if (chats.length > 0) {
+        entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
+        entry.childKind = 'chat'
+      }
+      if (parts) {
+        entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
+        entry.childKind = 'part'
+      }
       return entry
     })
 
@@ -491,6 +504,7 @@ export default class TaskHours {
           bookedUntil: Math.max(bookedFrom, bookedUntil),
           edited: editedStart !== null || editedEnd !== null,
           // The call's own choice holds even when its room is too short to list in the usage list.
+          // The room's choice holds under Other too, since the Calls section still offers it there.
           task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, jitsiEntryName, null, entryByName)
         }
       })

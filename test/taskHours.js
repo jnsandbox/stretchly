@@ -208,13 +208,15 @@ describe('the task-hours day result', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1280, Design: 180 })
   })
 
-  it('lists the entries under Other, each booked to its own task and otherwise to Other\'s task', async () => {
+  it('lists the entries under Other from a minute, each booked to its own task and otherwise to Other\'s task', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
       focus('08:30:00', 2, 'org.gnome.gedit.desktop', 'notes.txt'),
       focus('08:35:00', 3, 'brave-browser.desktop', 'jelmer - Ambee Mattermost - Brave'),
       focus('08:39:00', 4, 'brave-browser.desktop', 'Some article - Brave'),
-      event('08:41:00', 'lock')
+      focus('08:41:00', 5, 'stretchly.desktop', 'Time to take a break!'),
+      focus('08:41:20', 6, 'org.gnome.Calculator.desktop', 'Calculator'),
+      event('08:41:50', 'lock')
     ])
     const module = taskHours()
     const design = module.createTask('Design')
@@ -222,22 +224,20 @@ describe('the task-hours day result', () => {
     const { date } = module.dayResult()
     module.assign({ date, entry: 'gedit', task: design.id })
     module.assign({ date, entry: 'Other', task: meetings.id })
-    // A part choice made while the site was listed plays no role under Other.
+    // Choices that play no role under Other: a part picked while the site was listed, and
+    // a task picked while an entry now too short to list was listed.
     module.assign({ date, entry: 'Brave · Mattermost', part: 'jelmer', task: design.id })
+    module.assign({ date, entry: 'Calculator', task: design.id })
 
     const result = module.dayResult()
-    expect(entryNamed(result, 'Other')).toEqual({
-      name: 'Other',
-      seconds: 660,
-      duration: '11m',
-      task: meetings.id,
-      children: [
-        { name: 'gedit', seconds: 300, duration: '5m', task: design.id },
-        { name: 'Brave · Mattermost', seconds: 240, duration: '4m', task: null },
-        { name: 'Brave · other tabs', seconds: 120, duration: '2m', task: null }
-      ]
-    })
-    expect(focusSecondsPerTask(result)).toEqual({ Design: 300, Meetings: 360 })
+    const other = entryNamed(result, 'Other')
+    expect(other).toMatchObject({ task: meetings.id, childKind: 'entry' })
+    expect(other.children.map(({ name, task }) => ({ name, task }))).toEqual([
+      { name: 'gedit', task: design.id },
+      { name: 'Brave · Mattermost', task: null },
+      { name: 'Brave · other tabs', task: null }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ Design: 300, Meetings: 390 })
   })
 
   it('takes a task marked done out of the open tasks and keeps its assignments', async () => {

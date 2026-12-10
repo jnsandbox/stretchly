@@ -357,10 +357,11 @@ export function entryName (focusedWindow, desktopNames) {
 }
 
 // The usage entry each window's time adds up on, in the order given: the entry it names,
-// or `Brave · other tabs` for a Brave page outside the known sites too short to be one.
+// `Brave · other tabs` for a Brave page outside the known sites too short to be one, or
+// null for Stretchly's own windows.
 export function usageEntryNames (windows) {
   const desktopNames = new Map()
-  const names = windows.map(focusedWindow => entryName(focusedWindow, desktopNames))
+  const names = windows.map(focusedWindow => stretchlyAppIds.has(focusedWindow.appId) ? null : entryName(focusedWindow, desktopNames))
   const isOtherBravePage = (focusedWindow) => focusedWindow.appId === braveAppId && braveSitePage(focusedWindow) === null
   const secondsPerBravePage = new Map()
   windows.forEach((focusedWindow, index) => {
