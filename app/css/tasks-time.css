@@ -148,10 +148,6 @@
   text-align: right;
 }
 
-.tasks-time .done {
-  opacity: 0.75;
-}
-
 .tasks-time .foldable {
   cursor: pointer;
 }
@@ -242,7 +238,7 @@
   outline-offset: 1px;
 }
 
-/* Marking a task done is a quiet action on each row, kept smaller than the fields beside it. */
+/* Removing a task is a quiet action on each row, kept smaller than the fields beside it. */
 #task-totals button {
   background: transparent;
   font-size: 12px;
