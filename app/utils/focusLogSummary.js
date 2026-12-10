@@ -14,9 +14,8 @@ const braveAppId = 'brave-browser.desktop'
 // a break or in the Tasks and time view is not time on any task.
 export const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
 // Tasks and time lists a site's parts and the pages under other tabs from a minute, so each
-// can take a task; the break window lists only the longer site parts.
-const tasksAndTimeShortestPartSeconds = 60
-const breakWindowShortestPartSeconds = 5 * 60
+// can take a task.
+const shortestPartSeconds = 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
 const braveSites = [
@@ -217,17 +216,6 @@ export function focusStretches (lines, { from, until }) {
   return stretches
 }
 
-function activeSecondsPerWindow (lines, period) {
-  const secondsPerWindow = new Map()
-  for (const { appId, title, seconds } of focusStretches(lines, period)) {
-    const key = JSON.stringify([appId, title])
-    const focusedWindow = secondsPerWindow.get(key) || { appId, title, seconds: 0 }
-    focusedWindow.seconds += seconds
-    secondsPerWindow.set(key, focusedWindow)
-  }
-  return [...secondsPerWindow.values()]
-}
-
 function desktopEntryName (appId) {
   const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
   const dataDirs = (process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':')
@@ -386,7 +374,7 @@ function addSeconds (secondsPerEntry, name, seconds) {
 
 // Ranks the time per entry: one entry per app, with VS Code split by workspace, Brave
 // split by site where known, and other Brave pages of 10 minutes or more on their own.
-function rankedUsage (windows, shortestPartSeconds) {
+function rankedUsage (windows) {
   const secondsPerEntry = new Map()
   const secondsPerTab = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
@@ -406,15 +394,15 @@ function rankedUsage (windows, shortestPartSeconds) {
   return [...secondsPerEntry].map(([name, seconds]) => {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
     const parts = name === otherTabsEntryName
-      ? listedParts(shorterTabsName, secondsPerTab, seconds, shortestPartSeconds)
-      : site ? listedParts(site.restName, secondsPerSitePart.get(name), seconds, shortestPartSeconds) : []
+      ? listedParts(shorterTabsName, secondsPerTab, seconds)
+      : site ? listedParts(site.restName, secondsPerSitePart.get(name), seconds) : []
     return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
 // A site's or other tabs' parts of `shortestPartSeconds` or more, then the rest on one
 // line. With none that long the total stands alone.
-function listedParts (restName, secondsPerPart, totalSeconds, shortestPartSeconds) {
+function listedParts (restName, secondsPerPart, totalSeconds) {
   const listed = [...secondsPerPart]
     .filter(([name, seconds]) => name !== null && seconds >= shortestPartSeconds)
     .map(([name, seconds]) => ({ name, seconds }))
@@ -425,17 +413,11 @@ function listedParts (restName, secondsPerPart, totalSeconds, shortestPartSecond
   return listed
 }
 
-function withDuration ({ name, seconds, parts }) {
-  const entry = { name, duration: durationText(seconds) }
-  if (parts) entry.parts = parts.map(withDuration)
-  return entry
-}
-
-// Returns the entries Tasks and time and the break window list, in seconds: the top 15 of 10 minutes or more,
+// Returns the entries Tasks and time lists, in seconds: the top 15 of 10 minutes or more,
 // then the rest as Other once it reaches a minute, since durations round down to whole minutes.
 // Other carries the entries it sums as its children, without their parts.
-export function listedEntries (windows, { shortestPartSeconds = tasksAndTimeShortestPartSeconds } = {}) {
-  const ranked = rankedUsage(windows, shortestPartSeconds)
+export function listedEntries (windows) {
+  const ranked = rankedUsage(windows)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
   const rest = ranked.filter(entry => !listed.includes(entry))
   const restSeconds = rest.reduce((total, entry) => total + entry.seconds, 0)
@@ -443,13 +425,6 @@ export function listedEntries (windows, { shortestPartSeconds = tasksAndTimeShor
     listed.push({ name: otherEntryName, seconds: restSeconds, children: rest.map(({ name, seconds }) => ({ name, seconds })) })
   }
   return listed
-}
-
-// The break window lists no pages under other tabs.
-function listedUsage (windows) {
-  return listedEntries(windows, { shortestPartSeconds: breakWindowShortestPartSeconds })
-    .map(entry => entry.name === otherTabsEntryName ? { name: entry.name, seconds: entry.seconds } : entry)
-    .map(withDuration)
 }
 
 export function durationText (seconds) {
@@ -472,14 +447,9 @@ function staleWarning (lastLineTime, midnight, lastBreakEnded) {
   return null
 }
 
-// Returns today's active time and listed entries, or a warning when the log is missing
-// or stale. lastBreakEnded is when the last real break since work started ended, else when
-// work (or, without a work start, this run) started, or null.
-export function todaysFocusUsage ({ focusLogPath = defaultFocusLogPath, midnight, lastBreakEnded }) {
-  const { lines, lastLineTime } = readFocusLogSince(focusLogPath, midnight)
-  const warning = staleWarning(lastLineTime, midnight, lastBreakEnded)
-  if (warning !== null) return { warning }
-  const windows = activeSecondsPerWindow(lines, { from: midnight, until: Date.now() })
-  const activeSeconds = windows.reduce((total, focusedWindow) => total + focusedWindow.seconds, 0)
-  return { activeTime: durationText(activeSeconds), entries: listedUsage(windows) }
+// Returns a warning when the log is missing or stale, else null. lastBreakEnded is when
+// the last real break since work started ended, else when work (or, without a work start,
+// this run) started, or null.
+export function todaysFocusWarning ({ focusLogPath = defaultFocusLogPath, midnight, lastBreakEnded }) {
+  return staleWarning(readFocusLogSince(focusLogPath, midnight).lastLineTime, midnight, lastBreakEnded)
 }

@@ -103,8 +103,8 @@ function drawTimeOfDay (container, actions, { label, value, hint, store }) {
     finished = true
     actions.change(() => store(field.value))
   }
-  // A break window is destroyed without unloading its page, so a complete time is stored as
-  // it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
+  // A window closed with the cursor still in the field never blurs it, so a complete time is
+  // stored as it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
   field.oninput = () => {
     if (completeTime.test(field.value)) store(field.value).then(actions.confirmSaved, () => {})
   }
@@ -181,7 +181,7 @@ export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notW
   if (tasks.length === 0) {
     totals.append(cell('No tasks on this day yet.', 'empty'))
   } else {
-    row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+    appendHeading(row)
   }
   for (const task of tasks) {
     const name = savedTextField(task.description, actions, (typed) => window.taskHours.renameTask({ date, task: task.id, description: typed }))
@@ -191,10 +191,19 @@ export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notW
     removeButton.onclick = () => actions.change(() => window.taskHours.removeTask({ date, task: task.id }))
     totals.append(name, cell(task.duration, 'duration'), bookedHoursField(task, date, actions), removeButton)
   }
+  appendUnbookedRows(row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds })
+  totals.append(...addTaskField(date, earlierDescriptions, actions))
+}
+
+// `row` appends one row of the table's cells.
+function appendHeading (row) {
+  row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+}
+
+function appendUnbookedRows (row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }) {
   if (notWorkSeconds > 0) row(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
   // Unassigned time is spread over the tasks, so it has no booked value of its own.
   if (noTaskSeconds > 0) row(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
-  totals.append(...addTaskField(date, earlierDescriptions, actions))
 }
 
 // The break window's table takes no input, and books today so far: until End is typed,
@@ -205,16 +214,15 @@ export function drawBreakTaskTable (table, { tasks, notWorkDuration, notWorkSeco
     table.append(cell('No tasks today.', 'empty'))
     return
   }
-  table.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+  const row = (...cells) => table.append(...cells)
+  appendHeading(row)
   for (const task of tasks) {
     const booked = task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`
-    table.append(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(booked, 'duration'))
+    row(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(booked, 'duration'))
   }
-  if (notWorkSeconds > 0) table.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
-  // Unassigned time is spread over the tasks, so it has no booked value of its own.
-  if (noTaskSeconds > 0) table.append(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
+  appendUnbookedRows(row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds })
   // A day that books nothing, with no Start known, has no booked total to show.
-  table.append(
+  row(
     cell('Total', 'name', 'sum'),
     cell(focusDuration, 'duration', 'sum'),
     cell(dayTotal.incomplete ? '' : bookedText(dayTotal.bookedHours), 'duration', 'sum')

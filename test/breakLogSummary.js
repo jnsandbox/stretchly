@@ -197,8 +197,8 @@ describe('long break window day line', () => {
     return { start, estimated: { start: estimatedStart, end: '10:00' }, daySoFar }
   }
 
-  function dayLine (day) {
-    return longBreakWindowText({ logFilePath, focusLogPath, day }).dayLine
+  function dayLine (taskHoursDay) {
+    return longBreakWindowText({ logFilePath, focusLogPath, taskHoursDay }).dayLine
   }
 
   it('says since when the typed Start, how long the day has run with and without breaks, and the break counts', async () => {
