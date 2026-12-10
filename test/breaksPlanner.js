@@ -307,7 +307,7 @@ describe('breaksPlanner', () => {
       const savedSchedule = JSON.parse(JSON.stringify(savedPlanner.savedSchedule()))
       const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings: savedPlanner.settings, startTime: Date.now() })
       const loadedPlanner = new BreaksPlanner(savedPlanner.settings)
-      loadedPlanner.restoreNextBreak(decision.nextBreak)
+      loadedPlanner.restoreSchedule(decision)
       return loadedPlanner
     }
 
@@ -392,6 +392,56 @@ describe('breaksPlanner', () => {
       loadedPlanner.postponeCurrentBreak()
       expect(loadedPlanner.plannedBreakType).toBe('mini')
       expect(loadedPlanner.timeToNextBreak).toBe(7 * oneMinute)
+      loadedPlanner.clear()
+    })
+
+    it('carries on a pause until its end and then brings the break that was coming', () => {
+      vi.advanceTimersByTime(5 * oneMinute)
+      breaksPlanner.pause(20 * oneMinute)
+      vi.advanceTimersByTime(oneMinute)
+      const loadedPlanner = plannerLoadedFrom(breaksPlanner)
+      loadedPlanner.on('resumeBreaks', () => loadedPlanner.resume())
+      expect(loadedPlanner.isPaused).toBe(true)
+      expect(loadedPlanner.plannedBreakType).toBe(null)
+      vi.advanceTimersByTime(19 * oneMinute)
+      expect(loadedPlanner.isPaused).toBe(false)
+      expect(loadedPlanner.plannedBreakType).toBe('mini')
+      expect(loadedPlanner.timeToNextBreak).toBe(5 * oneMinute)
+      loadedPlanner.clear()
+    })
+
+    it('keeps the break an early break stepped in front of across a pause and a restart', () => {
+      breaksPlanner.settings.set('breakPostponeTime', oneMinute)
+      vi.advanceTimersByTime(2 * oneMinute)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.emit('breakStarted', false)
+      breaksPlanner.pause(oneMinute)
+      const loadedPlanner = plannerLoadedFrom(breaksPlanner)
+      loadedPlanner.on('resumeBreaks', () => loadedPlanner.resume())
+      vi.advanceTimersByTime(oneMinute)
+      expect(loadedPlanner.plannedBreakType).toBe('long')
+      loadedPlanner.postponeCurrentBreak()
+      expect(loadedPlanner.plannedBreakType).toBe('mini')
+      expect(loadedPlanner.timeToNextBreak).toBe(7 * oneMinute)
+      loadedPlanner.clear()
+    })
+
+    it('stays paused after a restart when the pause has no end', () => {
+      const decision = scheduleOnRestart({
+        savedSchedule: { writtenAt: new Date().toISOString(), nextBreak: null, pause: { endsAt: null, resumesFrom: null } },
+        focusLogLines: [],
+        settings: breaksPlanner.settings,
+        startTime: Date.now()
+      })
+      const loadedPlanner = new BreaksPlanner(breaksPlanner.settings)
+      const resumes = []
+      loadedPlanner.on('resumeBreaks', () => resumes.push(Date.now()))
+      loadedPlanner.restoreSchedule(decision)
+      vi.advanceTimersByTime(24 * 60 * oneMinute)
+      expect(loadedPlanner.isPaused).toBe(true)
+      expect(resumes).toEqual([])
+      expect(loadedPlanner.savedSchedule().pause).toEqual({ endsAt: null, resumesFrom: null })
       loadedPlanner.clear()
     })
 

@@ -25,6 +25,19 @@ function savedAt (writtenAt, { dueAt, breakType = 'mini', keptBreak = null, ...c
   }
 }
 
+// A saved schedule written at writtenAt while paused until endsAt (null for no end), to
+// resume with a first Mini break millisecondsLeft away.
+function pausedAt (writtenAt, { endsAt, millisecondsLeft }) {
+  return {
+    writtenAt: new Date(writtenAt).toISOString(),
+    nextBreak: null,
+    pause: {
+      endsAt: endsAt === null ? null : new Date(endsAt).toISOString(),
+      resumesFrom: { millisecondsLeft, breakType: 'mini', cyclePlace: cyclePlace(), keptBreak: null }
+    }
+  }
+}
+
 describe('scheduleOnRestart', () => {
   it('starts a full interval when there is no saved schedule', () => {
     const decision = scheduleOnRestart({ savedSchedule: null, focusLogLines: [], settings, startTime })
@@ -103,5 +116,47 @@ describe('scheduleOnRestart', () => {
     const savedSchedule = savedAt(startTime - oneMinute, { dueAt: startTime })
     const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
     expect(decision.nextBreak.dueAt).toBe(startTime + 2 * oneMinute)
+  })
+
+  describe('when paused at quit', () => {
+    it('carries on a pause whose end is after the start until that end', () => {
+      const endsAt = startTime + 10 * oneMinute
+      const savedSchedule = pausedAt(startTime - oneMinute, { endsAt, millisecondsLeft: 3 * oneMinute })
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
+      expect(decision).toEqual({
+        nextBreak: null,
+        pause: { endsAt, resumesFrom: { millisecondsLeft: 3 * oneMinute, breakType: 'mini', cyclePlace: cyclePlace(), keptBreak: null } }
+      })
+    })
+
+    it('stays paused when the pause has no end', () => {
+      const savedSchedule = pausedAt(startTime - 2 * 60 * oneMinute, { endsAt: null, millisecondsLeft: 3 * oneMinute })
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
+      expect(decision.nextBreak).toBe(null)
+      expect(decision.pause.endsAt).toBe(null)
+    })
+
+    it('resumes a pause that ended while closed from its saved point at its end', () => {
+      const endsAt = startTime - oneMinute
+      const savedSchedule = pausedAt(startTime - 2 * oneMinute, { endsAt, millisecondsLeft: 3 * oneMinute })
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
+      expect(decision).toEqual({
+        nextBreak: { dueAt: endsAt + 3 * oneMinute, breakType: 'mini', cyclePlace: cyclePlace(), keptBreak: null },
+        pause: null
+      })
+    })
+
+    it('brings a break resumed before the start one postpone time after the start', () => {
+      const savedSchedule = pausedAt(startTime - 4 * oneMinute, { endsAt: startTime - 3 * oneMinute, millisecondsLeft: oneMinute })
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime: startTime - oneMinute })
+      expect(decision.nextBreak.dueAt).toBe(startTime + oneMinute)
+    })
+
+    it('leaves breaks to start over at the end of a pause that carries on past a closed time counted as a break', () => {
+      const endsAt = startTime + 10 * oneMinute
+      const savedSchedule = pausedAt(startTime - 5 * oneMinute, { endsAt, millisecondsLeft: 3 * oneMinute })
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
+      expect(decision).toEqual({ nextBreak: null, pause: { endsAt, resumesFrom: null } })
+    })
   })
 })

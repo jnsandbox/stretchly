@@ -242,11 +242,13 @@ function planFirstBreak () {
     settings,
     startTime: Date.now()
   })
-  if (decision.nextBreak) {
-    breakPlanner.restoreNextBreak(decision.nextBreak)
+  breakPlanner.restoreSchedule(decision)
+  if (decision.pause) {
+    const pauseEnd = decision.pause.endsAt === null ? 'with no end' : `until ${new Date(decision.pause.endsAt).toISOString()}`
+    log.info(`Stretchly: keeping the saved pause, ${pauseEnd}`)
+  } else if (decision.nextBreak) {
     log.info(`Stretchly: keeping the saved schedule, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
   } else {
-    breakPlanner.nextBreak()
     log.info('Stretchly: starting a full interval, no saved schedule to keep')
   }
 }
