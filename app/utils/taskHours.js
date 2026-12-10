@@ -119,6 +119,10 @@ function roomChoice (assignedParts, call) {
   return spelling === undefined ? null : assignedParts[spelling]
 }
 
+// A room name half typed into the address bar shows as a room for seconds, so a shorter
+// call is not proposed.
+const minimumCallSeconds = 60
+
 // A call runs to the end of its last focus, since a focused tab may log nothing new. The
 // last spelling seen names a room, because the page title replaces its address.
 function proposedCalls (lines, stretches, { from, until }) {
@@ -570,6 +574,8 @@ export default class TaskHours {
           task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, jitsiEntryName, null, entryByName)
         }
       })
+      // An edited call keeps its row so its edit can be undone.
+      .filter(call => call.edited || intervalsSeconds(workingIntervals(call.bookedFrom, call.bookedUntil, lockedOrSuspended)) >= minimumCallSeconds)
     const claimed = []
     const callSegments = []
     const secondsPerCall = new Map()

@@ -1193,6 +1193,58 @@ describe('the task-hours calls', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3300, Tooling: 3000 })
   })
 
+  const address = (room, line) => (clock, windowId, appId) => line(clock, windowId, appId, `jitsi.example.com/${room} - Brave`)
+  // The room name half typed shows for 40 seconds before the whole name.
+  const halfTypedRoomDay = () => writeFocusLog([
+    jitsi('09:00:00', 1, 'brai', address('brai', focus)),
+    jitsi('09:00:40', 1, 'brainstorm', address('brainstorm', retitle)),
+    jitsi('09:01:00', 1, 'Brainstorm', retitle),
+    vsCode('10:00:00'),
+    event('10:30:00', 'lock')
+  ])
+
+  it('proposes no call shorter than a minute, so a room name half typed into the address bar books nothing', async () => {
+    await halfTypedRoomDay()
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '10:30' })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([{ name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 3560 }])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3600, Tooling: 1800 })
+  })
+
+  it('keeps a call under a minute whose times were edited, so the edit can be undone', async () => {
+    await halfTypedRoomDay()
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.setCallTimes({ date, call: 'brai', start: '09:00', end: null })
+
+    expect(module.dayResult().calls).toMatchObject([
+      { name: 'brai', start: '09:00', edited: true, seconds: 40 },
+      { name: 'Brainstorm', start: '09:00', end: '10:00' }
+    ])
+  })
+
+  it('keeps a call of a minute or more whose time a later overlapping call takes nearly all of', async () => {
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'Brainstorm'),
+      jitsi('09:00:30', 3, 'Ai', retitle),
+      jitsi('10:00:00', 1, 'Brainstorm'),
+      vsCode('10:00:10'),
+      jitsi('10:30:00', 3, 'Ai', retitle),
+      event('10:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    assignMeetingsAndTooling(module)
+
+    expect(module.dayResult().calls).toMatchObject([
+      { name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 30 },
+      { name: 'Ai', start: '09:00', end: '10:30', seconds: 5370 }
+    ])
+  })
+
   it('reads an earlier day\'s calls from that day\'s lines only, ending a call still open at its midnight', async () => {
     const earlierDate = '2026-10-18'
     await writeFocusLog([
