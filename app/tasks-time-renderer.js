@@ -20,8 +20,8 @@ const actions = taskHoursActions({
     drawLeftOut(result)
     drawBreaks(result)
     drawCalls(result)
-    drawDayTotal(document.getElementById('day-total'), result, { withParts: true })
-    drawTaskTotals(document.getElementById('task-totals'), result, actions, { editable: true })
+    drawDayTotal(document.getElementById('day-total'), result)
+    drawTaskTotals(document.getElementById('task-totals'), result, actions)
     drawUsage(document.getElementById('usage'), result, actions)
   }
 })
@@ -83,8 +83,9 @@ function drawLeftOut ({ date, leftOut, breaks }) {
     addingLeftOut = false
     actions.change(() => window.taskHours.setLeftOut({ date, stretches }))
   }
-  const current = leftOut.stretches.map(({ from, until }) => ({ from, until }))
-  current.forEach((stretch, index) => {
+  // Saved as typed, so a stretch shown cut at now keeps its later end.
+  const current = leftOut.stretches.map(({ from, until, typed }) => typed ?? { from, until })
+  leftOut.stretches.forEach((stretch, index) => {
     const changed = (key) => (value) => {
       if (value === null) return
       save(current.map((other, otherIndex) => otherIndex === index ? { ...other, [key]: value } : other))
@@ -101,7 +102,7 @@ function drawLeftOut ({ date, leftOut, breaks }) {
       if (fromField.value === '' || untilField.value === '') return
       save([...current, { from: fromField.value, until: untilField.value }])
     }
-    list.append(fromField, untilField, cell('', 'duration'), cell('', 'done'))
+    list.append(fromField, untilField, cell('', 'duration'), cell(''))
   } else if (current.length === 0) {
     list.append(cell(leftOut.edited ? 'Nothing left out.' : 'No away spell of 30 minutes or more between Start and End.', 'empty'))
   }
@@ -195,11 +196,16 @@ function drawHoursExport () {
     document.getElementById('export-email').value = email
   })
   const result = document.getElementById('export-result')
+  const showResult = (text, failed = false) => {
+    result.textContent = text
+    result.classList.toggle('note', !failed)
+    result.classList.toggle('warning', failed)
+  }
   document.getElementById('export-button').onclick = async () => {
     const from = document.getElementById('export-from').value
     const until = document.getElementById('export-until').value
     if (from === '' || until === '' || from > until) {
-      result.textContent = 'Give a From day on or before the To day.'
+      showResult('Give a From day on or before the To day.')
       return
     }
     try {
@@ -213,14 +219,24 @@ function drawHoursExport () {
       const incomplete = exported.incompleteDays.length === 0
         ? ''
         : ` Left out, missing Start or End: ${exported.incompleteDays.join(', ')}.`
-      result.textContent = written + incomplete
+      showResult(written + incomplete)
     } catch (error) {
-      result.textContent = `Could not export: ${error.message}`
+      showResult(`Could not export: ${error.message}`, true)
     }
   }
 }
 
+// The view takes the Long break window's colour, read again on focus so a colour picked in
+// Preferences shows when the view is next brought forward.
+async function applyMainColor () {
+  const mainColor = await window.settings.get('mainColor')
+  // Plain mainColor, without the break window's transparency: a view you type into stays opaque.
+  document.body.style.setProperty('--main-background', mainColor)
+  document.body.classList.toggle('ffffff', mainColor.toLowerCase() === '#ffffff')
+}
+
 window.onload = () => {
+  applyMainColor()
   drawHoursExport()
   document.ondragover = event => event.preventDefault()
   document.ondrop = event => event.preventDefault()
@@ -230,4 +246,5 @@ window.onload = () => {
   })
   // Focus time keeps growing while the window is open, so coming back to it redraws.
   window.addEventListener('focus', actions.redraw)
+  window.addEventListener('focus', applyMainColor)
 }

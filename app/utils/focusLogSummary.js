@@ -13,7 +13,9 @@ const braveAppId = 'brave-browser.desktop'
 // Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
 // a break or in the Tasks and time view is not time on any task.
 const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
-const sitePartSeconds = 5 * 60
+// Durations show in whole minutes, so Tasks and time lists a chat, site part, page, entry
+// under Other or rest line from a minute, each to take a task.
+export const shortestListedSeconds = 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
 const braveSites = [
@@ -39,6 +41,14 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+const terminalAppId = 'org.gnome.Terminal.desktop'
+// A terminal's title follows its working folder or running command, so its windows are
+// told apart by window, and only one used for a while is worth a task of its own.
+const shortestListedTerminalWindowSeconds = 5 * 60
+const otherWindowsName = 'other windows'
+// The entry gathering Brave pages too short to be entries, and its line for pages too short to list.
+export const otherTabsEntryName = 'Brave · other tabs'
+const shorterTabsName = 'shorter tabs'
 // The line that sums every entry too short or too far down to be listed.
 export const otherEntryName = 'Other'
 // Also the time a Brave page outside the known sites needs to be an entry of its own.
@@ -211,17 +221,6 @@ export function focusStretches (lines, { from, until }) {
   return stretches
 }
 
-function activeSecondsPerWindow (lines, period) {
-  const secondsPerWindow = new Map()
-  for (const { appId, title, seconds } of focusStretches(lines, period)) {
-    const key = JSON.stringify([appId, title])
-    const focusedWindow = secondsPerWindow.get(key) || { appId, title, seconds: 0 }
-    focusedWindow.seconds += seconds
-    secondsPerWindow.set(key, focusedWindow)
-  }
-  return [...secondsPerWindow.values()]
-}
-
 function desktopEntryName (appId) {
   const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
   const dataDirs = (process.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':')
@@ -311,11 +310,14 @@ function jitsiRoom (pageTitle) {
   return null
 }
 
-// The part of a known Brave site a window shows, such as a Mattermost chat, with the name
-// of the line its site gathers unlisted parts on; null for any other window.
+// A part's key is what its choice is stored under. A part a window shows is given by its
+// key and the key of the line its entry gathers unlisted parts on.
+
+// The part of a known Brave site a window shows, such as a Mattermost chat, keyed by its
+// name; null for any other window.
 export function sitePart (focusedWindow) {
   const shown = braveSitePage(focusedWindow)
-  return shown ? { name: shown.site.partOf(shown.pageTitle), restName: shown.site.restName } : null
+  return shown ? { key: shown.site.partOf(shown.pageTitle), restKey: shown.site.restName } : null
 }
 
 // The known Brave site a window shows, with its page title, or null for any other window.
@@ -324,6 +326,50 @@ function braveSitePage (focusedWindow) {
   const pageTitle = bravePageTitle(focusedWindow.title)
   const site = braveSites.find(candidate => candidate.matches(pageTitle))
   return site ? { site, pageTitle } : null
+}
+
+// The page a Brave window outside the known sites shows, as a part of `Brave · other tabs`
+// keyed by its title; null for any other window.
+export function tabPart (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId || braveSitePage(focusedWindow)) return null
+  return { key: bravePageTitle(focusedWindow.title), restKey: shorterTabsName }
+}
+
+// A terminal window as a part, keyed by the window so its choice holds while its title
+// changes; null for any other window.
+export function terminalWindowPart (focusedWindow) {
+  if (focusedWindow.appId !== terminalAppId) return null
+  return { key: terminalWindowKey(focusedWindow.windowId), restKey: otherWindowsName }
+}
+
+function terminalWindowKey (windowId) {
+  return `window ${windowId}`
+}
+
+// Each terminal window of 5 minutes or more as a part named by the title it had longest,
+// numbered when windows share one, then the rest on one line. With none that long the total
+// stands alone.
+function terminalWindowParts (terminalWindows, totalSeconds) {
+  const listed = [...terminalWindows]
+    .filter(([, terminalWindow]) => terminalWindow.seconds >= shortestListedTerminalWindowSeconds)
+    .map(([windowId, { seconds, secondsPerTitle }]) => {
+      let longestTitle = null
+      for (const [title, titleSeconds] of secondsPerTitle) {
+        if (longestTitle === null || titleSeconds > secondsPerTitle.get(longestTitle)) longestTitle = title
+      }
+      return { key: terminalWindowKey(windowId), title: longestTitle, seconds }
+    })
+  if (listed.length === 0) return []
+  // In order of first focus, so the first window with a title keeps it plain.
+  const windowsPerTitle = new Map()
+  const parts = listed.map(({ key, title, seconds }) => {
+    const sameTitleCount = (windowsPerTitle.get(title) || 0) + 1
+    windowsPerTitle.set(title, sameTitleCount)
+    return { name: sameTitleCount === 1 ? title : `${title} (${sameTitleCount})`, key, seconds }
+  }).sort((first, second) => second.seconds - first.seconds)
+  const restSeconds = totalSeconds - parts.reduce((total, part) => total + part.seconds, 0)
+  if (restSeconds >= shortestListedSeconds) parts.push({ name: otherWindowsName, key: otherWindowsName, seconds: restSeconds })
+  return parts
 }
 
 function braveSiteEntryName (site) {
@@ -352,6 +398,20 @@ export function entryName (focusedWindow, desktopNames) {
   return appName(appId, desktopNames)
 }
 
+// The usage entry each window's time adds up on, in the order given: the entry it names,
+// `Brave · other tabs` for a Brave page outside the known sites too short to be one, or
+// null for Stretchly's own windows.
+export function usageEntryNames (windows) {
+  const desktopNames = new Map()
+  const names = windows.map(focusedWindow => stretchlyAppIds.has(focusedWindow.appId) ? null : entryName(focusedWindow, desktopNames))
+  const secondsPerBravePage = new Map()
+  windows.forEach((focusedWindow, index) => {
+    if (tabPart(focusedWindow) !== null) addSeconds(secondsPerBravePage, names[index], focusedWindow.seconds)
+  })
+  return names.map((name, index) =>
+    tabPart(windows[index]) !== null && secondsPerBravePage.get(name) < listedEntrySeconds ? otherTabsEntryName : name)
+}
+
 function addSeconds (secondsPerEntry, name, seconds) {
   secondsPerEntry.set(name, (secondsPerEntry.get(name) || 0) + seconds)
 }
@@ -359,63 +419,66 @@ function addSeconds (secondsPerEntry, name, seconds) {
 // Ranks the time per entry: one entry per app, with VS Code split by workspace, Brave
 // split by site where known, and other Brave pages of 10 minutes or more on their own.
 function rankedUsage (windows) {
-  const desktopNames = new Map()
   const secondsPerEntry = new Map()
-  const secondsPerBravePage = new Map()
+  const secondsPerTab = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
-  for (const focusedWindow of windows) {
-    if (stretchlyAppIds.has(focusedWindow.appId)) continue
-    const name = entryName(focusedWindow, desktopNames)
+  const terminalWindowsPerEntry = new Map()
+  const names = usageEntryNames(windows)
+  windows.forEach((focusedWindow, index) => {
+    const name = names[index]
+    if (name === null) return
     const sitePartSecondsByName = secondsPerSitePart.get(name)
     if (focusedWindow.appId === braveAppId && sitePartSecondsByName) {
-      const pageTitle = bravePageTitle(focusedWindow.title)
       const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-      addSeconds(sitePartSecondsByName, site.partOf(pageTitle), focusedWindow.seconds)
+      addSeconds(sitePartSecondsByName, site.partOf(bravePageTitle(focusedWindow.title)), focusedWindow.seconds)
+    } else if (name === otherTabsEntryName) {
+      addSeconds(secondsPerTab, bravePageTitle(focusedWindow.title), focusedWindow.seconds)
+    } else if (focusedWindow.appId === terminalAppId) {
+      if (!terminalWindowsPerEntry.has(name)) terminalWindowsPerEntry.set(name, new Map())
+      const terminalWindows = terminalWindowsPerEntry.get(name)
+      const terminalWindow = terminalWindows.get(focusedWindow.windowId) || { seconds: 0, secondsPerTitle: new Map() }
+      terminalWindow.seconds += focusedWindow.seconds
+      addSeconds(terminalWindow.secondsPerTitle, focusedWindow.title || '', focusedWindow.seconds)
+      terminalWindows.set(focusedWindow.windowId, terminalWindow)
     }
-    const isBravePage = focusedWindow.appId === braveAppId && !sitePartSecondsByName
-    addSeconds(isBravePage ? secondsPerBravePage : secondsPerEntry, name, focusedWindow.seconds)
-  }
-  for (const [name, seconds] of secondsPerBravePage) {
-    addSeconds(secondsPerEntry, seconds >= listedEntrySeconds ? name : 'Brave · other tabs', seconds)
-  }
+    addSeconds(secondsPerEntry, name, focusedWindow.seconds)
+  })
   return [...secondsPerEntry].map(([name, seconds]) => {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-    const parts = site ? listedSiteParts(site, secondsPerSitePart.get(name), seconds) : []
-    return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
+    const [partsOf, parts] = name === otherTabsEntryName
+      ? ['other tabs', listedParts(shorterTabsName, secondsPerTab, seconds)]
+      : site
+        ? ['site', listedParts(site.restName, secondsPerSitePart.get(name), seconds)]
+        : ['terminal', terminalWindowsPerEntry.has(name) ? terminalWindowParts(terminalWindowsPerEntry.get(name), seconds) : []]
+    return parts.length > 0 ? { name, seconds, partsOf, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's parts of 5 minutes or more, then the rest on one line. With none that long the
-// site's total stands alone.
-function listedSiteParts (site, secondsPerPart, siteSeconds) {
+// A site's or other tabs' parts of `shortestListedSeconds` or more, each keyed by its name,
+// then the rest on one line. With none that long the total stands alone.
+function listedParts (restName, secondsPerPart, totalSeconds) {
   const listed = [...secondsPerPart]
-    .filter(([name, seconds]) => name !== null && seconds >= sitePartSeconds)
-    .map(([name, seconds]) => ({ name, seconds }))
+    .filter(([name, seconds]) => name !== null && seconds >= shortestListedSeconds)
+    .map(([name, seconds]) => ({ name, key: name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
-  const restSeconds = siteSeconds - listed.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: site.restName, seconds: restSeconds })
+  const restSeconds = totalSeconds - listed.reduce((total, part) => total + part.seconds, 0)
+  if (restSeconds >= shortestListedSeconds) listed.push({ name: restName, key: restName, seconds: restSeconds })
   return listed
 }
 
-function withDuration ({ name, seconds, parts }) {
-  const entry = { name, duration: durationText(seconds) }
-  if (parts) entry.parts = parts.map(withDuration)
-  return entry
-}
-
-// Returns the entries the break window lists, in seconds: the top 15 of 10 minutes or more,
+// Returns the entries Tasks and time lists, in seconds: the top 15 of 10 minutes or more,
 // then the rest as Other once it reaches a minute, since durations round down to whole minutes.
+// Other carries the entries it sums as its children, without their parts.
 export function listedEntries (windows) {
   const ranked = rankedUsage(windows)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
-  const restSeconds = ranked.filter(entry => !listed.includes(entry)).reduce((total, entry) => total + entry.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: otherEntryName, seconds: restSeconds })
+  const rest = ranked.filter(entry => !listed.includes(entry))
+  const restSeconds = rest.reduce((total, entry) => total + entry.seconds, 0)
+  if (restSeconds >= shortestListedSeconds) {
+    listed.push({ name: otherEntryName, seconds: restSeconds, children: rest.map(({ name, seconds }) => ({ name, seconds })) })
+  }
   return listed
-}
-
-function listedUsage (windows) {
-  return listedEntries(windows).map(withDuration)
 }
 
 export function durationText (seconds) {
@@ -438,14 +501,9 @@ function staleWarning (lastLineTime, midnight, lastBreakEnded) {
   return null
 }
 
-// Returns today's active time and listed entries, or a warning when the log is missing
-// or stale. lastBreakEnded is when the last real break since work started ended, else when
-// work (or, without a work start, this run) started, or null.
-export function todaysFocusUsage ({ focusLogPath = defaultFocusLogPath, midnight, lastBreakEnded }) {
-  const { lines, lastLineTime } = readFocusLogSince(focusLogPath, midnight)
-  const warning = staleWarning(lastLineTime, midnight, lastBreakEnded)
-  if (warning !== null) return { warning }
-  const windows = activeSecondsPerWindow(lines, { from: midnight, until: Date.now() })
-  const activeSeconds = windows.reduce((total, focusedWindow) => total + focusedWindow.seconds, 0)
-  return { activeTime: durationText(activeSeconds), entries: listedUsage(windows) }
+// Returns a warning when the log is missing or stale, else null. lastBreakEnded is when
+// the last real break since work started ended, else when work (or, without a work start,
+// this run) started, or null.
+export function todaysFocusWarning ({ focusLogPath = defaultFocusLogPath, midnight, lastBreakEnded }) {
+  return staleWarning(readFocusLogSince(focusLogPath, midnight).lastLineTime, midnight, lastBreakEnded)
 }

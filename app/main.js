@@ -747,6 +747,16 @@ function workStartedToday () {
   }
 }
 
+// A broken task-hours file must not keep a break from showing, so of the day's lines only the break counts then show.
+function todaysTaskHours () {
+  try {
+    return taskHours.dayResult()
+  } catch (error) {
+    log.warn(`Stretchly: cannot read today's task hours: ${error.message}`)
+    return null
+  }
+}
+
 function startBreakNotification () {
   const leadMilliseconds = settings.get('breakNotificationInterval')
   showNotification(longBreakWarning({
@@ -970,8 +980,9 @@ function startBreak ({ startedEarly = false } = {}) {
   breakWins = []
   breakLog.noteBreakShown({ breakType: 'long', startedEarly })
 
-  const { headline, todayLine, usage } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday() })
-  const windowText = [headline, todayLine]
+  const { headline, dayLines, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
+  // The window draws the day's lines where a text given on the command line would go.
+  const windowText = [headline, null]
   const idea = nextIdea ? (nextIdea.map((val, index) => val || windowText[index])) : windowText
   nextIdea = null
 
@@ -1006,7 +1017,7 @@ function startBreak ({ startedEarly = false } = {}) {
     }
     return [idea, startTime, breakDuration, strictMode,
       postponable, postponableDurationPercent,
-      calculateBackgroundColor(settings.get('mainColor')), danger, settings.get('breakHealthMode'), usage]
+      calculateBackgroundColor(settings.get('mainColor')), danger, settings.get('breakHealthMode'), warning, dayLines]
   })
 
   const contentDisplayId = displayManager.getContentDisplayId()
@@ -1364,11 +1375,11 @@ function createTasksAndTimeWindow () {
     autoHideMenuBar: true,
     show: false,
     icon: windowIconPath(),
-    width: 760,
-    height: Math.min(720, Math.round(maxHeight)),
-    x: displayManager.getDisplayX(-1, 760),
-    y: displayManager.getDisplayY(-1, 720),
-    backgroundColor: '#EDEDED',
+    width: 920,
+    height: Math.min(820, Math.round(maxHeight)),
+    x: displayManager.getDisplayX(-1, 920),
+    y: displayManager.getDisplayY(-1, 820),
+    backgroundColor: settings.get('mainColor'),
     webPreferences: {
       preload: join(__dirname, './tasks-time-preload.mjs'),
       sandbox: false
@@ -1721,9 +1732,11 @@ ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ d
 
 ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
 
-ipcMain.handle('task-hours-create-task', (event, description, date) => taskHours.createTask(description, date))
+ipcMain.handle('task-hours-add-task', (event, choice) => taskHours.addTask(choice))
 
-ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTaskDone(taskId))
+ipcMain.handle('task-hours-rename-task', (event, choice) => taskHours.renameTask(choice))
+
+ipcMain.handle('task-hours-remove-task', (event, choice) => taskHours.removeTask(choice))
 
 ipcMain.handle('task-hours-set-start', (event, choice) => taskHours.setStart(choice))
 

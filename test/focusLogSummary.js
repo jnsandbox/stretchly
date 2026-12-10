@@ -3,7 +3,8 @@ import { join } from 'path'
 import { tmpdir } from 'node:os'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import log from 'electron-log/main.js'
-import { todaysFocusUsage } from '../app/utils/focusLogSummary'
+import { todaysFocusWarning } from '../app/utils/focusLogSummary'
+import TaskHours from '../app/utils/taskHours'
 
 vi.mock('electron-log/main.js', () => ({ default: { warn: vi.fn() } }))
 
@@ -47,22 +48,40 @@ function padTwo (number) {
   return String(number).padStart(2, '0')
 }
 
-function usage () {
-  return todaysFocusUsage({ focusLogPath, midnight, lastBreakEnded: startedAtEight })
+function warning () {
+  return todaysFocusWarning({ focusLogPath, midnight, lastBreakEnded: startedAtEight })
 }
 
-describe('today\'s usage from the focus log', () => {
+// The usage list as Tasks and time shows it for today.
+function entries () {
+  return new TaskHours({ filePath: join(logFolder, 'task-hours.json'), focusLogPath }).dayResult().entries
+}
+
+describe('the warning that the focus log is missing or stale', () => {
   it('warns that there is no window data today when the focus log does not exist', () => {
-    expect(usage()).toEqual({ warning: 'No window data today. Is the focus-log extension running?' })
+    expect(warning()).toBe('No window data today. Is the focus-log extension running?')
   })
 
   it('warns that there is no window data today when the focus log stopped on an earlier day', async () => {
     await writeFocusLog([
       { time: '2026-10-19T17:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'firefox.desktop', title: 'News' }
     ])
-    expect(usage()).toEqual({ warning: 'No window data today. Is the focus-log extension running?' })
+    expect(warning()).toBe('No window data today. Is the focus-log extension running?')
   })
 
+  it('treats a focus log it cannot read as missing, so a break still opens', async () => {
+    await mkdir(focusLogPath)
+    expect(warning()).toBe('No window data today. Is the focus-log extension running?')
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('cannot read focus log'))
+  })
+
+  it('says nothing while the focus log has a line since the last break ended', async () => {
+    await writeFocusLog([focus('08:30:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    expect(warning()).toBeNull()
+  })
+})
+
+describe('the usage list from the focus log', () => {
   it('splits VS Code time by workspace, naming a dev container by container and folder, under either app ID', async () => {
     const connectingTitle = 'dev-container+7b22686f737450617468223a222f686f6d652f6d652f64726f6e655f746f6f6c73227d'
     await writeFocusLog([
@@ -74,16 +93,13 @@ describe('today\'s usage from the focus log', () => {
       focus('09:40:00', 6, 'code.desktop', 'Visual Studio Code'),
       event('09:55:00', 'lock')
     ])
-    expect(usage()).toEqual({
-      activeTime: '1h 55m',
-      entries: [
-        { name: 'VS Code · break_timer', duration: '35m' },
-        { name: 'VS Code · perception / autonomy-engine', duration: '25m' },
-        { name: 'VS Code · drone_tools', duration: '20m' },
-        { name: 'VS Code · SSH: orin1 / autonomy-engine', duration: '20m' },
-        { name: 'VS Code · (unattributed)', duration: '15m' }
-      ]
-    })
+    expect(entries()).toMatchObject([
+      { name: 'VS Code · break_timer', duration: '35m' },
+      { name: 'VS Code · perception / autonomy-engine', duration: '25m' },
+      { name: 'VS Code · drone_tools', duration: '20m' },
+      { name: 'VS Code · SSH: orin1 / autonomy-engine', duration: '20m' },
+      { name: 'VS Code · (unattributed)', duration: '15m' }
+    ])
   })
 
   it('lists a Brave page with 10 minutes today on its own and sums shorter ones as other tabs', async () => {
@@ -94,17 +110,14 @@ describe('today\'s usage from the focus log', () => {
       focus('09:00:00', 1, 'brave-browser.desktop', 'Docs - Brave'),
       event('09:05:00', 'lock')
     ])
-    expect(usage()).toEqual({
-      activeTime: '1h 5m',
-      entries: [
-        { name: 'Terminal', duration: '40m' },
-        { name: 'Brave · other tabs', duration: '14m' },
-        { name: 'Brave · Inbox', duration: '10m' }
-      ]
-    })
+    expect(entries()).toMatchObject([
+      { name: 'Terminal', duration: '40m' },
+      { name: 'Brave · other tabs', duration: '14m' },
+      { name: 'Brave · Inbox', duration: '10m' }
+    ])
   })
 
-  it('sums Mattermost, GitLab and Jitsi pages into one entry per site, split into chats, projects and rooms of 5 minutes or more', async () => {
+  it('sums Mattermost, GitLab and Jitsi pages into one entry per site, split into chats, projects and rooms of a minute or more', async () => {
     const brave = (clock, title) => ({ ...focus(clock, 1, 'brave-browser.desktop', `${title} - Brave`), event: 'title' })
     await writeFocusLog([
       focus('08:00:00', 1, 'brave-browser.desktop', 'jelmer - Ambyon Mattermost - Brave'),
@@ -119,38 +132,24 @@ describe('today\'s usage from the focus log', () => {
       brave('09:20:00', 'WhatsApp'),
       event('09:30:00', 'lock')
     ])
-    expect(usage()).toEqual({
-      activeTime: '1h 30m',
-      entries: [
-        {
-          name: 'Brave · Jitsi',
-          duration: '30m',
-          parts: [{ name: 'Sprint', duration: '20m' }, { name: 'other rooms', duration: '10m' }]
-        },
-        {
-          name: 'Brave · GitLab',
-          duration: '26m',
-          parts: [{ name: 'autonomy-engine', duration: '16m' }, { name: 'claude_issues', duration: '10m' }]
-        },
-        {
-          name: 'Brave · Mattermost',
-          duration: '24m',
-          parts: [{ name: 'jelmer', duration: '10m' }, { name: 'Tooling', duration: '10m' }, { name: 'other chats', duration: '4m' }]
-        },
-        { name: 'Brave · WhatsApp', duration: '10m' }
-      ]
-    })
-  })
-
-  it('shows a site\'s total alone when none of its chats reaches 5 minutes', async () => {
-    await writeFocusLog([
-      focus('08:00:00', 1, 'brave-browser.desktop', 'IT - Ambyon Mattermost - Brave'),
-      { ...focus('08:04:00', 1, 'brave-browser.desktop', 'Tech - Ambyon Mattermost - Brave'), event: 'title' },
-      { ...focus('08:08:00', 1, 'brave-browser.desktop', 'Ops - Ambyon Mattermost - Brave'), event: 'title' },
-      { ...focus('08:12:00', 1, 'brave-browser.desktop', 'Random - Ambyon Mattermost - Brave'), event: 'title' },
-      event('08:16:00', 'lock')
+    expect(entries()).toMatchObject([
+      {
+        name: 'Brave · Jitsi',
+        duration: '30m',
+        parts: [{ name: 'Sprint', duration: '20m' }, { name: 'sprint', duration: '4m' }, { name: 'other rooms', duration: '6m' }]
+      },
+      {
+        name: 'Brave · GitLab',
+        duration: '26m',
+        parts: [{ name: 'autonomy-engine', duration: '16m' }, { name: 'claude_issues', duration: '10m' }]
+      },
+      {
+        name: 'Brave · Mattermost',
+        duration: '24m',
+        parts: [{ name: 'jelmer', duration: '10m' }, { name: 'Tooling', duration: '10m' }, { name: 'other chats', duration: '4m' }]
+      },
+      { name: 'Brave · WhatsApp', duration: '10m' }
     ])
-    expect(usage().entries).toEqual([{ name: 'Brave · Mattermost', duration: '16m' }])
   })
 
   it('lists the top 15 entries by desktop name, or title without an app ID, and sums the rest as Other', async () => {
@@ -168,11 +167,11 @@ describe('today\'s usage from the focus log', () => {
       }),
       event('09:15:00', 'lock')
     ])
-    const { entries } = usage()
-    expect(entries).toHaveLength(16)
-    expect(entries[0]).toEqual({ name: 'Firefox Web Browser', duration: '30m' })
-    expect(entries.slice(1, 15).every(entry => entry.duration === '15m')).toBe(true)
-    expect(entries[15]).toEqual({ name: 'Other', duration: '15m' })
+    const listed = entries()
+    expect(listed).toHaveLength(16)
+    expect(listed[0]).toMatchObject({ name: 'Firefox Web Browser', duration: '30m' })
+    expect(listed.slice(1, 15).every(entry => entry.duration === '15m')).toBe(true)
+    expect(listed[15]).toMatchObject({ name: 'Other', duration: '15m' })
   })
 
   it('folds entries under 10 minutes into Other, and leaves Other out while it is under a minute', async () => {
@@ -183,14 +182,14 @@ describe('today\'s usage from the focus log', () => {
       focus('09:10:39', 1, 'org.gnome.Terminal.desktop', 'bash'),
       event('09:30:00', 'lock')
     ])
-    expect(usage().entries).toEqual([{ name: 'Terminal', duration: '1h 19m' }, { name: 'Other', duration: '10m' }])
+    expect(entries()).toMatchObject([{ name: 'Terminal', duration: '1h 19m' }, { name: 'Other', duration: '10m' }])
     await writeFocusLog([
       focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
       focus('09:00:00', 2, 'firefox.desktop', 'News'),
       focus('09:00:40', 1, 'org.gnome.Terminal.desktop', 'bash'),
       event('09:30:00', 'lock')
     ])
-    expect(usage().entries).toEqual([{ name: 'Terminal', duration: '1h 29m' }])
+    expect(entries()).toMatchObject([{ name: 'Terminal', duration: '1h 29m' }])
   })
 
   it('counts a second idle start at screen blank and lock, and a repeated focus line, only once', async () => {
@@ -204,7 +203,7 @@ describe('today\'s usage from the focus log', () => {
       focus('08:30:02', 1, 'org.gnome.Terminal.desktop', 'bash'),
       event('09:00:01', 'lock')
     ])
-    expect(usage()).toEqual({ activeTime: '40m', entries: [{ name: 'Terminal', duration: '40m' }] })
+    expect(entries()).toMatchObject([{ name: 'Terminal', duration: '40m' }])
   })
 
   it('reads only today\'s lines of a large log, counting nothing from before midnight', async () => {
@@ -225,14 +224,8 @@ describe('today\'s usage from the focus log', () => {
     }
     today.push(event('09:00:00', 'lock'))
     await writeFile(focusLogPath, earlierDays.join('\n') + '\n' + today.map(line => JSON.stringify(line)).join('\n') + '\n')
-    expect(usage()).toEqual({ activeTime: '1h 0m', entries: [{ name: 'Terminal', duration: '1h 0m' }] })
+    expect(entries()).toMatchObject([{ name: 'Terminal', duration: '1h 0m' }])
     expect(log.warn).not.toHaveBeenCalled()
-  })
-
-  it('treats a focus log it cannot read as missing, so a break still opens', async () => {
-    await mkdir(focusLogPath)
-    expect(usage()).toEqual({ warning: 'No window data today. Is the focus-log extension running?' })
-    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('cannot read focus log'))
   })
 
   it('keeps counting the window that had focus overnight, from the first line of today', async () => {
@@ -244,19 +237,6 @@ describe('today\'s usage from the focus log', () => {
       event('08:00:10', 'unlock'),
       event('08:30:10', 'lock')
     ])
-    expect(usage()).toEqual({ activeTime: '30m', entries: [{ name: 'VS Code · drone_tools', duration: '30m' }] })
-  })
-
-  it('lists no entry for Stretchly\'s own windows and keeps their time in active time', async () => {
-    await writeFocusLog([
-      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
-      focus('08:30:00', 2, 'stretchly.desktop', 'Time to take a break!'),
-      focus('08:50:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
-      event('09:00:00', 'lock')
-    ])
-    expect(usage()).toEqual({
-      activeTime: '1h 0m',
-      entries: [{ name: 'Terminal', duration: '40m' }]
-    })
+    expect(entries()).toMatchObject([{ name: 'VS Code · drone_tools', duration: '30m' }])
   })
 })
