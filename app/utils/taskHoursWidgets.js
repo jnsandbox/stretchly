@@ -4,7 +4,7 @@
 const notWork = 'not-work'
 const noChoice = ''
 
-// Workspaces and Brave sites whose chats or parts are unfolded, kept across redraws.
+// Workspaces, Brave sites and Other whose chats, parts or entries are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
 // Set while a task typed into the Add task field is saved, so the redrawn field takes the
 // cursor back for the next task.
@@ -175,7 +175,7 @@ function savedTextField (storedText, actions, store) {
 }
 
 // The fourth column holds the Remove buttons.
-export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions) {
+export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions) {
   totals.replaceChildren()
   const row = (...cells) => totals.append(...cells, cell(''))
   if (tasks.length === 0) {
@@ -194,7 +194,7 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
   if (notWorkSeconds > 0) row(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
   // Unassigned time is spread over the tasks, so it has no booked value of its own.
   if (noTaskSeconds > 0) row(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
-  totals.append(addTaskField(date, actions))
+  totals.append(...addTaskField(date, earlierDescriptions, actions))
 }
 
 // The break window's table takes no input, and books today so far: until End is typed,
@@ -221,10 +221,16 @@ export function drawBreakTaskTable (table, { tasks, notWorkDuration, notWorkSeco
   )
 }
 
-function addTaskField (date, actions) {
+// The field with the browser's own suggestion list of earlier days' descriptions: picking one
+// only fills the field, and Enter adds it.
+function addTaskField (date, earlierDescriptions, actions) {
+  const suggestions = document.createElement('datalist')
+  suggestions.id = 'earlier-descriptions'
+  suggestions.append(...earlierDescriptions.map(description => Object.assign(document.createElement('option'), { value: description })))
   const field = document.createElement('input')
   field.type = 'text'
   field.placeholder = 'Add task, then Enter'
+  field.setAttribute('list', suggestions.id)
   field.onkeydown = async (event) => {
     if (event.key === 'Escape') field.value = ''
     if (event.key !== 'Enter' || field.value.trim() === '') return
@@ -236,7 +242,7 @@ function addTaskField (date, actions) {
     }
   }
   if (addingTask) setTimeout(() => field.focus(), 0)
-  return field
+  return [field, suggestions]
 }
 
 // The booked day total, with the parts it is made of.
@@ -279,7 +285,7 @@ export function drawUsage (usage, result, actions) {
     return
   }
   for (const entry of result.entries) {
-    const children = entry.chats || entry.parts || []
+    const children = entry.chats || entry.parts || entry.children || []
     const foldable = children.length > 0
     const unfolded = !foldable || unfoldedEntries.has(entry.name)
     const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
@@ -291,14 +297,14 @@ export function drawUsage (usage, result, actions) {
         drawUsage(usage, result, actions)
       }
     }
-    // The Other line sums entries too short to pick a task for.
-    const picker = 'task' in entry ? taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions) : cell('', 'picker')
+    const picker = taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions)
     usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
+      // An entry under Other is assigned by its own name, like a listed entry.
       const choice = entry.chats
         ? { date: result.date, entry: entry.name, chat: child.name }
-        : { date: result.date, entry: entry.name, part: child.name }
+        : entry.parts ? { date: result.date, entry: entry.name, part: child.name } : { date: result.date, entry: child.name }
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
