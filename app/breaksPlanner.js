@@ -241,6 +241,7 @@ class BreaksPlanner extends EventEmitter {
     this.postponesNumber = 0
     this.postponesOfCurrentBreak = 0
     this.pointToResumeFrom = null
+    this.emit('scheduleChanged')
   }
 
   pause (milliseconds) {
@@ -338,6 +339,46 @@ class BreaksPlanner extends EventEmitter {
   _planScheduler () {
     this.scheduler.plan()
     if (this.areSchedulesHeld) this.scheduler.hold()
+    this.emit('scheduleChanged')
+  }
+
+  // The schedule in clock times, for a restart to pick up from. A showing break is saved
+  // as due at once; nextBreak is null while no break is planned.
+  savedSchedule () {
+    const writtenAt = Date.now()
+    const point = this._currentPoint()
+    let nextBreak = null
+    if (point !== null) {
+      const isBreakShowing = ['finishMicrobreak', 'finishBreak'].includes(this.scheduler.reference)
+      const millisecondsToNextBreak = isBreakShowing ? 0 : Math.max(this.timeToNextBreak, 0)
+      nextBreak = {
+        dueAt: new Date(writtenAt + millisecondsToNextBreak).toISOString(),
+        breakType: point.breakType,
+        breakNumber: point.breakNumber,
+        postponesNumber: point.postponesNumber,
+        postponesOfCurrentBreak: point.postponesOfCurrentBreak
+      }
+    }
+    return { writtenAt: new Date(writtenAt).toISOString(), nextBreak }
+  }
+
+  // Plans a break due at a clock time, with its warning when one fits before it.
+  restoreNextBreak ({ dueAt, breakType, breakNumber, postponesNumber, postponesOfCurrentBreak }) {
+    if (this.scheduler) this.scheduler.cancel()
+    this.breakNumber = breakNumber
+    this.postponesNumber = postponesNumber
+    this.postponesOfCurrentBreak = postponesOfCurrentBreak
+    const settingsPrefix = breakType === 'long' ? 'break' : 'microbreak'
+    const startEventName = breakType === 'long' ? 'startBreak' : 'startMicrobreak'
+    const millisecondsToBreak = Math.max(dueAt - Date.now(), 0)
+    const warningMilliseconds = this.settings.get(`${settingsPrefix}NotificationInterval`)
+    if (this.settings.get(`${settingsPrefix}Notification`) && millisecondsToBreak > warningMilliseconds) {
+      const warningEventName = `${startEventName}Notification`
+      this.scheduler = new Scheduler(() => this.emit(warningEventName), millisecondsToBreak - warningMilliseconds, warningEventName)
+    } else {
+      this.scheduler = new Scheduler(() => this.emit(startEventName), millisecondsToBreak, startEventName)
+    }
+    this._planScheduler()
   }
 
   correctScheduler () {

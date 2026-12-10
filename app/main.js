@@ -35,6 +35,8 @@ import BreakLog from './utils/breakLog.js'
 import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
 import TaskHours from './utils/taskHours.js'
+import { readSavedSchedule, writeSavedSchedule } from './utils/breakScheduleFile.js'
+import { scheduleOnRestart } from './utils/restartSchedule.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -98,6 +100,7 @@ let updateChecker
 let currentTrayIconPath = null
 let currentTrayMenuTemplate = null
 let trayUpdateIntervalObj = null
+let breakScheduleSaveTimer = null
 let endBreakShortcutSupported
 
 if (insideWindowsPortable()) {
@@ -213,6 +216,7 @@ app.on('before-quit', (event) => {
     event.preventDefault()
   } else {
     breakLog?.recordQuit({ millisecondsToNextBreak: breakPlanner?.timeToNextBreak ?? null })
+    stopSavingBreakSchedule()
     globalShortcut.unregisterAll()
     // Clean up D-Bus connections
     if (autostartManager) {
@@ -224,6 +228,53 @@ app.on('before-quit', (event) => {
     }
   }
 })
+
+function breakScheduleFilePath () {
+  return join(app.getPath('userData'), 'break-schedule.json')
+}
+
+// Picks up the schedule saved before Stretchly last closed. No focus-log lines are passed,
+// so the restart rule decides from the closed time alone.
+function planFirstBreak () {
+  const decision = scheduleOnRestart({
+    savedSchedule: readSavedSchedule(breakScheduleFilePath()),
+    focusLogLines: [],
+    settings,
+    startTime: Date.now()
+  })
+  if (decision.nextBreak) {
+    breakPlanner.restoreNextBreak(decision.nextBreak)
+    log.info(`Stretchly: keeping the saved schedule, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
+  } else {
+    breakPlanner.nextBreak()
+    log.info('Stretchly: starting a full interval, no saved schedule to keep')
+  }
+}
+
+function saveBreakSchedule () {
+  try {
+    writeSavedSchedule(breakScheduleFilePath(), breakPlanner.savedSchedule())
+  } catch (error) {
+    log.warn(`Stretchly: could not save the break schedule: ${error.message}`)
+  }
+}
+
+// Saving once a minute as well dates the last write within a minute of a crash, which the
+// restart rule reads as when Stretchly closed.
+function startSavingBreakSchedule () {
+  breakPlanner.on('scheduleChanged', saveBreakSchedule)
+  breakScheduleSaveTimer = setInterval(saveBreakSchedule, 60 * 1000)
+  saveBreakSchedule()
+}
+
+// Saved one last time, then no more, so windows closing on the way out change nothing.
+function stopSavingBreakSchedule () {
+  if (!breakPlanner || !breakScheduleSaveTimer) return
+  saveBreakSchedule()
+  breakPlanner.off('scheduleChanged', saveBreakSchedule)
+  clearInterval(breakScheduleSaveTimer)
+  breakScheduleSaveTimer = null
+}
 
 async function initialize (isAppStart = true) {
   if (!gotTheLock) {
@@ -366,7 +417,7 @@ async function initialize (isAppStart = true) {
   }
   if (!breakPlanner) {
     breakPlanner = new BreaksPlanner(settings)
-    breakPlanner.nextBreak()
+    planFirstBreak()
     breakPlanner.on('startMicrobreakNotification', () => { startMicrobreakNotification() })
     breakPlanner.on('startBreakNotification', () => { startBreakNotification() })
     breakPlanner.on('startMicrobreak', (start) => { startMicrobreak(start) })
@@ -406,6 +457,7 @@ async function initialize (isAppStart = true) {
     breakPlanner.on('updateToolTip', function () {
       updateTray()
     })
+    startSavingBreakSchedule()
   } else {
     breakPlanner.clear()
     breakPlanner.appExclusionsManager.reinitialize(settings)
