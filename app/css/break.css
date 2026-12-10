@@ -143,7 +143,7 @@ body.break-health-mode {
 .break-task-totals {
   column-gap: 40px;
   display: grid;
-  grid-template-columns: auto auto auto auto;
+  grid-template-columns: auto auto auto;
   justify-content: center;
   margin-top: 10px;
   text-align: left;
@@ -159,7 +159,6 @@ body.break-health-mode {
   text-align: center;
 }
 
-.break-task-totals .done,
 .break-task-totals .heading {
   opacity: 0.75;
 }

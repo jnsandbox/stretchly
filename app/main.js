@@ -1721,9 +1721,11 @@ ipcMain.handle('task-hours-day-result', (event, date) => taskHours.dayResult({ d
 
 ipcMain.handle('task-hours-assign', (event, choice) => taskHours.assign(choice))
 
-ipcMain.handle('task-hours-create-task', (event, description, date) => taskHours.createTask(description, date))
+ipcMain.handle('task-hours-add-task', (event, choice) => taskHours.addTask(choice))
 
-ipcMain.handle('task-hours-mark-task-done', (event, taskId) => taskHours.markTaskDone(taskId))
+ipcMain.handle('task-hours-rename-task', (event, choice) => taskHours.renameTask(choice))
+
+ipcMain.handle('task-hours-remove-task', (event, choice) => taskHours.removeTask(choice))
 
 ipcMain.handle('task-hours-set-start', (event, choice) => taskHours.setStart(choice))
 

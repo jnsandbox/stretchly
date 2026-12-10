@@ -3,10 +3,12 @@
 // The value the task-hours module stores for time that is not work.
 const notWork = 'not-work'
 const noChoice = ''
-const newTaskChoice = 'new-task'
 
 // Workspaces whose chats are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
+// Set while a task typed into the Add task field is saved, so the redrawn field takes the
+// cursor back for the next task.
+let addingTask = false
 // A typed time of day that typing more cannot change, so it is stored as it is typed; shorter
 // forms such as `8` or `830` wait for Enter or leaving the field. The module checks hours and minutes.
 const completeTime = /^\s*(\d{1,2}[:.]\d{2}|\d{4})\s*$/
@@ -152,37 +154,73 @@ function bookedHoursField (task, date, actions) {
   return field
 }
 
-// A `yyyy-mm-dd` day key in words, such as `Tuesday, 3 November 2026`.
-function longDate (date) {
-  return new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+// A field saved on Enter or on leaving it when its text changed; Escape puts the stored text back.
+function savedTextField (storedText, actions, store) {
+  const field = document.createElement('input')
+  field.type = 'text'
+  field.value = storedText
+  // Redrawing removes the field, which blurs it, so the field is done after its first save or Escape.
+  let finished = false
+  const save = () => {
+    if (finished || field.value.trim() === storedText) return
+    finished = true
+    actions.change(() => store(field.value))
+  }
+  field.onkeydown = (event) => {
+    if (event.key === 'Enter') save()
+    if (event.key === 'Escape') {
+      finished = true
+      actions.redraw()
+    }
+  }
+  field.onblur = save
+  return field
 }
 
+// Only Tasks and time is `editable`: the break window takes no keyboard input.
 export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { editable }) {
   totals.replaceChildren()
   if (tasks.length === 0) {
-    totals.append(cell(editable ? 'No tasks yet. Type one into a task picker below.' : 'No tasks yet. New tasks are typed in Tasks and time.', 'empty'))
-    return
+    totals.append(cell(editable ? 'No tasks on this day yet.' : 'No tasks yet. Tasks are added in Tasks and time.', 'empty'))
+  } else {
+    totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+    if (editable) totals.append(cell('', 'heading'))
   }
-  totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'), cell('', 'heading'))
   for (const task of tasks) {
-    const booked = editable
-      ? bookedHoursField(task, date, actions)
-      : cell(task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`, 'duration')
-    const name = cell(task.description, 'name')
-    name.title = `First day: ${longDate(task.firstDate)}`
-    totals.append(name, cell(task.duration, 'duration'), booked)
-    if (task.done) {
-      totals.append(cell('done', 'done'))
-    } else if (editable) {
-      const doneButton = document.createElement('button')
-      doneButton.textContent = 'Mark done'
-      doneButton.onclick = () => actions.change(() => window.taskHours.markTaskDone(task.id))
-      totals.append(doneButton)
-    } else {
-      totals.append(cell('', 'done'))
+    if (!editable) {
+      const booked = task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`
+      totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(booked, 'duration'))
+      continue
     }
+    const name = savedTextField(task.description, actions, (typed) => window.taskHours.renameTask({ date, task: task.id, description: typed }))
+    name.classList.add('task-name')
+    name.title = 'Type to rename the task on this day.'
+    const removeButton = document.createElement('button')
+    removeButton.textContent = 'Remove'
+    removeButton.onclick = () => actions.change(() => window.taskHours.removeTask({ date, task: task.id }))
+    totals.append(name, cell(task.duration, 'duration'), bookedHoursField(task, date, actions), removeButton)
   }
-  if (notWorkSeconds > 0) totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'), cell('', 'done'))
+  if (notWorkSeconds > 0) {
+    totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
+    if (editable) totals.append(cell('', 'duration'))
+  }
+  if (editable) totals.append(addTaskField(date, actions))
+}
+
+function addTaskField (date, actions) {
+  const field = document.createElement('input')
+  field.type = 'text'
+  field.classList.add('add-task')
+  field.placeholder = 'Add task, then Enter'
+  field.onkeydown = async (event) => {
+    if (event.key === 'Escape') field.value = ''
+    if (event.key !== 'Enter' || field.value.trim() === '') return
+    addingTask = true
+    await actions.change(() => window.taskHours.addTask({ date, description: field.value }))
+    addingTask = false
+  }
+  if (addingTask) setTimeout(() => field.focus(), 0)
+  return field
 }
 
 // The booked day total, with the parts it is made of where `withParts` is set.
@@ -248,7 +286,6 @@ export function drawUsage (usage, result, actions) {
   }
 }
 
-// A done task stays in the picker that still holds it, so the choice shows as made.
 export function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
   const picker = document.createElement('select')
   const addOption = (value, label) => {
@@ -258,36 +295,12 @@ export function taskPicker (tasks, currentTask, noChoiceLabel, where, actions) {
     picker.append(option)
   }
   addOption(noChoice, noChoiceLabel)
-  for (const task of tasks) {
-    if (!task.done || task.id === currentTask) addOption(String(task.id), task.description)
-  }
+  for (const task of tasks) addOption(String(task.id), task.description)
   addOption(notWork, 'Not work')
-  addOption(newTaskChoice, 'New task…')
   picker.value = currentTask === null ? noChoice : String(currentTask)
   picker.onchange = () => {
-    if (picker.value === newTaskChoice) {
-      picker.replaceWith(newTaskField(where, actions))
-      return
-    }
     const task = picker.value === noChoice ? null : picker.value === notWork ? notWork : Number(picker.value)
     actions.change(() => window.taskHours.assign({ ...where, task }))
   }
   return picker
-}
-
-function newTaskField (where, actions) {
-  const field = document.createElement('input')
-  field.type = 'text'
-  field.placeholder = 'New task, then Enter'
-  field.onkeydown = (event) => {
-    if (event.key === 'Escape') actions.redraw()
-    if (event.key !== 'Enter' || field.value.trim() === '') return
-    actions.change(async () => {
-      const task = await window.taskHours.createTask(field.value, where.date)
-      await window.taskHours.assign({ ...where, task: task.id })
-    })
-  }
-  field.onblur = () => { if (field.value.trim() === '') actions.redraw() }
-  setTimeout(() => field.focus(), 0)
-  return field
 }
