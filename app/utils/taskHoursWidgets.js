@@ -242,10 +242,17 @@ export function drawUsage (usage, result, actions) {
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
-        taskPicker(result.tasks, child.task, entry.chats ? 'As workspace' : 'As site', choice, actions)
+        taskPicker(result.tasks, child.task, childFallbackLabel(entry), choice, actions)
       )
     }
   }
+}
+
+// What a chat, site part or page without a task of its own follows. The entry's name is the
+// one the focus-log summary gives Brave pages too short to be entries.
+function childFallbackLabel (entry) {
+  if (entry.chats) return 'As workspace'
+  return entry.name === 'Brave · other tabs' ? 'As other tabs' : 'As site'
 }
 
 // A done task stays in the picker that still holds it, so the choice shows as made.

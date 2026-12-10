@@ -42,6 +42,9 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+// The entry gathering Brave pages too short to be entries, and its line for pages too short to list.
+export const otherTabsEntryName = 'Brave · other tabs'
+const shorterTabsName = 'shorter tabs'
 // The line that sums every entry too short or too far down to be listed.
 export const otherEntryName = 'Other'
 // Also the time a Brave page outside the known sites needs to be an entry of its own.
@@ -329,6 +332,13 @@ function braveSitePage (focusedWindow) {
   return site ? { site, pageTitle } : null
 }
 
+// The page a Brave window outside the known sites shows, as a part of `Brave · other tabs`
+// with that entry's line for unlisted pages; null for any other window.
+export function tabPart (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId || braveSitePage(focusedWindow)) return null
+  return { name: bravePageTitle(focusedWindow.title), restName: shorterTabsName }
+}
+
 function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
 }
@@ -378,26 +388,38 @@ function rankedUsage (windows, shortestSitePartSeconds) {
     const isBravePage = focusedWindow.appId === braveAppId && !sitePartSecondsByName
     addSeconds(isBravePage ? secondsPerBravePage : secondsPerEntry, name, focusedWindow.seconds)
   }
+  const secondsPerTab = new Map()
   for (const [name, seconds] of secondsPerBravePage) {
-    addSeconds(secondsPerEntry, seconds >= listedEntrySeconds ? name : 'Brave · other tabs', seconds)
+    if (seconds >= listedEntrySeconds) {
+      addSeconds(secondsPerEntry, name, seconds)
+    } else {
+      addSeconds(secondsPerEntry, otherTabsEntryName, seconds)
+      secondsPerTab.set(name.slice('Brave · '.length), seconds)
+    }
   }
   return [...secondsPerEntry].map(([name, seconds]) => {
+    if (name === otherTabsEntryName) {
+      const parts = listedParts(shorterTabsName, secondsPerTab, seconds, shortestSitePartSeconds)
+      // The entries gathered here, so a stretch on one of them finds this entry.
+      const gatheredEntryNames = new Set([...secondsPerTab.keys()].map(pageTitle => `Brave · ${pageTitle}`))
+      return parts.length > 0 ? { name, seconds, parts, gatheredEntryNames } : { name, seconds, gatheredEntryNames }
+    }
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-    const parts = site ? listedSiteParts(site, secondsPerSitePart.get(name), seconds, shortestSitePartSeconds) : []
+    const parts = site ? listedParts(site.restName, secondsPerSitePart.get(name), seconds, shortestSitePartSeconds) : []
     return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's parts of `shortestSitePartSeconds` or more, then the rest on one line. With none
-// that long the site's total stands alone.
-function listedSiteParts (site, secondsPerPart, siteSeconds, shortestSitePartSeconds) {
+// A site's or other tabs' parts of `shortestSitePartSeconds` or more, then the rest on one
+// line. With none that long the total stands alone.
+function listedParts (restName, secondsPerPart, totalSeconds, shortestSitePartSeconds) {
   const listed = [...secondsPerPart]
     .filter(([name, seconds]) => name !== null && seconds >= shortestSitePartSeconds)
     .map(([name, seconds]) => ({ name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
-  const restSeconds = siteSeconds - listed.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: site.restName, seconds: restSeconds })
+  const restSeconds = totalSeconds - listed.reduce((total, part) => total + part.seconds, 0)
+  if (restSeconds >= 60) listed.push({ name: restName, seconds: restSeconds })
   return listed
 }
 
@@ -417,8 +439,11 @@ export function listedEntries (windows, { shortestSitePartSeconds = sitePartSeco
   return listed
 }
 
+// The break window lists no pages under other tabs.
 function listedUsage (windows) {
-  return listedEntries(windows, { shortestSitePartSeconds: breakWindowSitePartSeconds }).map(withDuration)
+  return listedEntries(windows, { shortestSitePartSeconds: breakWindowSitePartSeconds })
+    .map(entry => entry.name === otherTabsEntryName ? { name: entry.name, seconds: entry.seconds } : entry)
+    .map(withDuration)
 }
 
 export function durationText (seconds) {
