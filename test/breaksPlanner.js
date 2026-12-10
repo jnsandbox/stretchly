@@ -357,6 +357,7 @@ describe('breaksPlanner', () => {
     })
 
     it('leaves the postpones of the break that was due as they were', () => {
+      breaksPlanner.settings.set('microbreakPostponesLimit', 2)
       vi.advanceTimersByTime(10 * oneMinute)
       breaksPlanner.postponeCurrentBreak()
       vi.advanceTimersByTime(oneMinute / 2)
@@ -365,8 +366,21 @@ describe('breaksPlanner', () => {
       breaksPlanner.postponeCurrentBreak()
       vi.advanceTimersByTime(5 * oneMinute)
       expect(breakEvents).toEqual([['mini warning', 9], ['mini', 10], ['long', 10.5], ['mini warning', 14.5], ['mini', 15.5]])
-      expect(breaksPlanner.postponesNumber).toBe(1)
-      expect(breaksPlanner.postponesOfCurrentBreak).toBe(1)
+      expect(breaksPlanner.canPostponeCurrentBreak).toBe(true)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(2 * oneMinute)
+      expect(breakEvents.at(-1)).toEqual(['mini', 17.5])
+      expect(breaksPlanner.canPostponeCurrentBreak).toBe(false)
+    })
+
+    it('offers a postpone on the early break though the break that was due used all of its own', () => {
+      vi.advanceTimersByTime(10 * oneMinute)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(oneMinute / 2)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(0)
+      expect(breakEvents.at(-1)).toEqual(['long', 10.5])
+      expect(breaksPlanner.canPostponeCurrentBreak).toBe(true)
     })
 
     it('starts the schedule over when the early break is sat through', () => {
