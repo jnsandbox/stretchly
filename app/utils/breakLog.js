@@ -34,9 +34,9 @@ function secondsToOneDecimal (milliseconds) {
 // With no earlier line there was no earlier run to end badly. A break found in the focus
 // log at this start is written before the start line, so the previous run ended before it.
 function previousRunEndedCleanly (previousContents) {
+  if (previousContents.trimEnd() === '') return true
   const previousLines = previousContents.trimEnd().split('\n')
   for (let index = previousLines.length - 1; index >= 0; index--) {
-    if (previousLines[index] === '') return true
     try {
       const line = JSON.parse(previousLines[index])
       if (!line.found_on_restart) return line.event === 'quit'

@@ -1,12 +1,18 @@
-import { settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
+import { firstBreakOfFreshCycle, settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
 import { awaySpells } from './focusLogSummary.js'
 import { lineTime } from './logLines.js'
+
+// When the saved schedule was last written, so when Stretchly closed, as epoch milliseconds;
+// NaN when it holds no time.
+export function closedAt (savedSchedule) {
+  return Date.parse(savedSchedule?.writtenAt)
+}
 
 // Takes no clock and no file, so every restart case can be tested from plain values.
 // A nextBreak of null means a full interval from the start. awayBreak is the break found in
 // the focus log, { endedAt, awayMilliseconds, cause }, for the break log, or null.
 export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, startTime }) {
-  const writtenAtMilliseconds = Date.parse(savedSchedule?.writtenAt)
+  const writtenAtMilliseconds = closedAt(savedSchedule)
   const savedNextBreak = usableNextBreak(savedSchedule, settings)
   if (Number.isNaN(writtenAtMilliseconds) || savedNextBreak === null) return { nextBreak: null, awayBreak: null }
   const closedMilliseconds = startTime - writtenAtMilliseconds
@@ -14,14 +20,14 @@ export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, sta
   const focusLogCanAnswer = focusLogLines.some(line =>
     lineTime(line) >= writtenAtMilliseconds && lineTime(line) < startTime)
   if (focusLogCanAnswer) {
-    const lastBreakAway = awaySpells(focusLogLines, startTime)
+    const lastAwayStretch = awaySpells(focusLogLines, startTime)
       .filter(spell => spell.until > writtenAtMilliseconds && spell.until - spell.from >= naturalBreakMilliseconds)
       .at(-1)
-    if (lastBreakAway) {
-      const nextBreak = firstBreakOfFreshCycle(settings, lastBreakAway.until)
+    if (lastAwayStretch) {
+      const nextBreak = freshCycleAfter(settings, lastAwayStretch.until)
       return {
-        nextBreak: { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) },
-        awayBreak: { endedAt: lastBreakAway.until, awayMilliseconds: lastBreakAway.until - lastBreakAway.from, cause: lastBreakAway.cause }
+        nextBreak: nextBreak && { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) },
+        awayBreak: { endedAt: lastAwayStretch.until, awayMilliseconds: lastAwayStretch.until - lastAwayStretch.from, cause: lastAwayStretch.cause }
       }
     }
   } else if (closedMilliseconds >= naturalBreakMilliseconds) {
@@ -32,14 +38,12 @@ export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, sta
   return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) }, awayBreak: null }
 }
 
-// The break the planner would plan first after a break ending at breakEnd: the first place in
-// the mini/Long cycle, no postpones used, one interval of that place after breakEnd.
-function firstBreakOfFreshCycle (settings, breakEnd) {
-  const breakNumber = 1
-  const breakType = settingsPrefixAtCyclePosition(settings, breakNumber) === 'microbreak' ? 'mini' : 'long'
-  const miniBreakInterval = settings.get('microbreakInterval')
-  // With Mini breaks off a Long break takes the place of a whole cycle of Mini breaks.
-  const interval = settings.get('microbreak') ? miniBreakInterval : miniBreakInterval * (settings.get('breakInterval') + 1)
+// The first break of a fresh cycle after a break ending at breakEnd, no postpones used; null
+// when both kinds are switched off.
+function freshCycleAfter (settings, breakEnd) {
+  const firstBreak = firstBreakOfFreshCycle(settings)
+  if (firstBreak === null) return null
+  const { breakType, breakNumber, interval } = firstBreak
   return { dueAt: breakEnd + interval, breakType, breakNumber, postponesNumber: 0, postponesOfCurrentBreak: 0 }
 }
 

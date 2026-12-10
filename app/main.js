@@ -36,7 +36,7 @@ import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
 import TaskHours from './utils/taskHours.js'
 import { keepScheduleSaved, readSavedSchedule } from './utils/breakScheduleFile.js'
-import { scheduleOnRestart } from './utils/restartSchedule.js'
+import { closedAt, scheduleOnRestart } from './utils/restartSchedule.js'
 import { defaultFocusLogPath, readFocusLogSince } from './utils/focusLogSummary.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -239,8 +239,8 @@ function breakScheduleFilePath () {
 function scheduleDecidedAtStart () {
   const startTime = Date.now()
   const savedSchedule = readSavedSchedule(breakScheduleFilePath())
-  const closedAt = Date.parse(savedSchedule?.writtenAt)
-  const focusLogLines = Number.isNaN(closedAt) ? [] : readFocusLogSince(defaultFocusLogPath, closedAt, startTime).lines
+  const closedAtMilliseconds = closedAt(savedSchedule)
+  const focusLogLines = Number.isNaN(closedAtMilliseconds) ? [] : readFocusLogSince(defaultFocusLogPath, closedAtMilliseconds, startTime).lines
   return scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
 }
 
@@ -248,7 +248,7 @@ function planFirstBreak (decision) {
   if (decision.nextBreak) {
     breakPlanner.restoreNextBreak(decision.nextBreak)
     const scheduleSource = decision.awayBreak
-      ? `starting breaks over after ${Math.round(decision.awayBreak.awayMilliseconds / 1000)}s away (${decision.awayBreak.cause}) while closed`
+      ? `starting breaks over after a break away (${decision.awayBreak.cause}) while closed, ended at ${new Date(decision.awayBreak.endedAt).toISOString()}`
       : 'keeping the saved schedule'
     log.info(`Stretchly: ${scheduleSource}, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
   } else {
@@ -384,15 +384,6 @@ async function initialize (isAppStart = true) {
       })
     })
   }
-  // After the settings store, which creates the userData folder on a first run.
-  // Decided before the start line, which a break found in the focus log must precede.
-  let restartDecision = null
-  if (!breakLog) {
-    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
-    restartDecision = scheduleDecidedAtStart()
-    if (restartDecision.awayBreak) breakLog.recordFoundAwayBreak(restartDecision.awayBreak)
-    breakLog.recordStart()
-  }
   if (!taskHours) {
     taskHours = new TaskHours({
       filePath: join(app.getPath('userData'), 'task-hours.json'),
@@ -400,7 +391,13 @@ async function initialize (isAppStart = true) {
       focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
     })
   }
+  // After the settings store, which creates the userData folder on a first run. The schedule
+  // is decided before the start line, which a break found in the focus log must precede.
   if (!breakPlanner) {
+    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
+    const restartDecision = scheduleDecidedAtStart()
+    if (restartDecision.awayBreak) breakLog.recordFoundAwayBreak(restartDecision.awayBreak)
+    breakLog.recordStart()
     breakPlanner = new BreaksPlanner(settings)
     planFirstBreak(restartDecision)
     breakPlanner.on('startMicrobreakNotification', () => { startMicrobreakNotification() })

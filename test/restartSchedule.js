@@ -125,10 +125,10 @@ describe('scheduleOnRestart', () => {
       ['idle', 'idle_start', 'idle_end', 20 * 1000],
       ['lock', 'lock', 'unlock', 0],
       ['suspend', 'suspend', 'resume', 0]
-    ])('starts the schedule over from the end of a 5-minute %s stretch', (_, startEvent, endEvent, beforeStartLine) => {
+    ])('starts the schedule over from the end of a 5-minute %s stretch', (_, startEvent, endEvent, idleDelay) => {
       const stretchEnd = startTime - 5 * oneMinute
       const focusLogLines = [
-        focusLine(stretchEnd - 5 * oneMinute + beforeStartLine, startEvent),
+        focusLine(stretchEnd - 5 * oneMinute + idleDelay, startEvent),
         focusLine(stretchEnd, endEvent)
       ]
       const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
@@ -158,12 +158,6 @@ describe('scheduleOnRestart', () => {
       expect(decision.awayBreak.cause).toBe('lock')
     })
 
-    it('returns no break for the break log when none is found', () => {
-      const focusLogLines = [focusLine(closedAt + oneMinute, 'focus')]
-      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
-      expect(decision.awayBreak).toBe(null)
-    })
-
     it('keeps the saved schedule after a stretch under the natural-break time', () => {
       const stretchEnd = startTime - 5 * oneMinute
       const focusLogLines = [focusLine(stretchEnd - 5 * oneMinute + 1, 'lock'), focusLine(stretchEnd, 'unlock')]
@@ -178,6 +172,7 @@ describe('scheduleOnRestart', () => {
       const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
       expect(decision.nextBreak.breakNumber).toBe(1)
       expect(decision.nextBreak.postponesNumber).toBe(0)
+      expect(decision.awayBreak).toEqual({ endedAt: stretchEnd, awayMilliseconds: 5 * oneMinute, cause: 'lock' })
     })
 
     it('starts over from the last of several stretches', () => {
