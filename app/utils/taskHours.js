@@ -495,17 +495,30 @@ export default class TaskHours {
     // The working time is split by focus within it only, so evening use never shifts the split.
     const secondsPerTask = new Map()
     const workingSecondsPerTask = new Map()
+    const callSecondsPerTask = new Map()
     let noTaskSeconds = 0
     let focusSeconds = 0
     const listedTasks = storedDay.tasks || []
     const dayTaskIds = new Set(listedTasks.map(task => task.id))
+    // An old assignment to a task the day does not hold counts as no task.
+    const dayTaskOf = assignedTask => assignedTask === notWork || dayTaskIds.has(assignedTask) ? assignedTask : null
+    const addFocusSeconds = (task, seconds) => {
+      focusSeconds += seconds
+      if (task === null) noTaskSeconds += seconds
+      addSeconds(secondsPerTask, task, seconds)
+    }
     const addTime = (assignedTask, interval) => {
-      // An old assignment to a task the day does not hold counts as no task.
-      const task = assignedTask === notWork || dayTaskIds.has(assignedTask) ? assignedTask : null
-      focusSeconds += (interval.until - interval.from) / 1000
-      if (task === null) noTaskSeconds += (interval.until - interval.from) / 1000
-      addSeconds(secondsPerTask, task, (interval.until - interval.from) / 1000)
+      const task = dayTaskOf(assignedTask)
+      addFocusSeconds(task, (interval.until - interval.from) / 1000)
       addSeconds(workingSecondsPerTask, task, intervalsSeconds(clipped(working, interval)))
+    }
+    // A call books its own length to its task, so it takes no part in the task's share.
+    const addCallTime = (assignedTask, interval) => {
+      const task = dayTaskOf(assignedTask)
+      if (!dayTaskIds.has(task)) return addTime(assignedTask, interval)
+      const seconds = (interval.until - interval.from) / 1000
+      addFocusSeconds(task, seconds)
+      addSeconds(callSecondsPerTask, task, seconds)
     }
     stretches.forEach((stretch, index) => {
       // Stretchly's own windows are no entry, so their time is on no task either.
@@ -514,25 +527,28 @@ export default class TaskHours {
       const { from, until } = stretchInterval(stretch)
       for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
     })
-    for (const segment of callSegments) addTime(segment.task, segment)
+    for (const segment of callSegments) addCallTime(segment.task, segment)
 
     const handSetQuartersPerTask = storedDay.handSetQuartersPerTask || {}
     const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
+    // A task's calls are added up before rounding, and a hand-set value replaces them.
+    const callQuarters = listedTasks.map(task => Math.round((callSecondsPerTask.get(task.id) || 0) / quarterHourSeconds))
+    const fixedQuarters = listedTasks.map((task, index) => handSetQuarters[index] ?? callQuarters[index])
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
     const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0, breakSeconds) : incompleteDayTotal()
     dayTotal.estimated = complete && (estimated.start !== null || estimated.end !== null)
-    const handSetTotal = handSetQuarters.reduce((total, quarters) => total + (quarters ?? 0), 0)
-    const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - handSetTotal) : 0
-    dayTotal.handSetExceeds = complete && handSetTotal > dayTotal.bookedQuarters
+    const fixedTotal = fixedQuarters.reduce((total, quarters) => total + quarters, 0)
+    const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - fixedTotal) : 0
+    dayTotal.handSetAndCallsExceed = complete && fixedTotal > dayTotal.bookedQuarters
     // With no task to split it over, the rest of the day total would vanish from the tasks unnoticed.
     dayTotal.bookedToNoTask = restQuarters > 0 && shares.every(share => share === 0)
     const quartersPerTask = bookedQuarters(restQuarters, shares)
     const tasks = listedTasks.map((task, index) => {
       const seconds = secondsPerTask.get(task.id) || 0
       const taskHandSetQuarters = handSetQuarters[index]
-      // A day that books nothing books nothing to hand-set tasks either.
-      const quarters = taskHandSetQuarters === null ? quartersPerTask[index] : complete ? taskHandSetQuarters : 0
+      // A day that books nothing books nothing to hand-set tasks or calls either.
+      const quarters = (complete ? fixedQuarters[index] : 0) + (taskHandSetQuarters === null ? quartersPerTask[index] : 0)
       return {
         id: task.id,
         description: task.description,
