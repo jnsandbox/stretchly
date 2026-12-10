@@ -302,8 +302,8 @@ export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, i
   }
   if (dayTotal.bookedToNoTask) {
     const anyHandSet = tasks.some(task => task.handSetHours !== null)
-    const unbookedTasks = anyHandSet ? 'no task without hand-set hours' : 'no task picked for an entry'
-    container.append(cell(`Not booked to any task: ${unbookedTasks} had focus outside calls between Start and End.`, 'empty', 'warning'))
+    const unbookedTasks = anyHandSet ? 'no task without typed hours' : 'no task picked for an entry'
+    container.append(cell(`${bookedText(dayTotal.noTaskHours)} of the day is booked to no task, because ${unbookedTasks} had focus outside calls. Pick a task for an entry, or type the hours into Booked.`, 'empty', 'warning'))
   }
 }
 

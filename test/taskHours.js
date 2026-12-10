@@ -852,6 +852,23 @@ describe('the task-hours day total and booked hours', () => {
     module.assign({ date, entry: 'Terminal', task: unbooked.tasks[0].id })
     expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
   })
+
+  it('gives the hours of the day booked to no task, less hand-set hours', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    const tooling = module.addTask({ description: 'Tooling' })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '12:00' })
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedToNoTask: true, noTaskHours: 4 })
+
+    module.setBookedHours({ date, task: tooling.id, hours: '2.5' })
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedToNoTask: true, noTaskHours: 1.5 })
+
+    module.setBookedHours({ date, task: tooling.id, hours: '' })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedToNoTask: false, noTaskHours: 0 })
+  })
 })
 
 describe('the hours booked so far today', () => {
