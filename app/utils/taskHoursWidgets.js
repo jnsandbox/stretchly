@@ -196,8 +196,14 @@ export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notW
 }
 
 // `row` appends one row of the table's cells.
-function appendHeading (row) {
-  row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+function appendHeading (row, bookedLabel = 'Booked') {
+  row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell(bookedLabel, 'heading', 'duration'))
+}
+
+// The break window has no day total to explain an estimate, so its heading says it.
+function bookedLabel ({ dayTotal, estimated }) {
+  if (!dayTotal.estimated) return 'Booked'
+  return estimated.end !== null ? 'Booked so far' : 'Booked, Start estimated'
 }
 
 function appendUnbookedRows (row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }) {
@@ -208,14 +214,14 @@ function appendUnbookedRows (row, { notWorkDuration, notWorkSeconds, noTaskDurat
 
 // The break window's table takes no input, and books today so far: until End is typed,
 // as if the day ended now.
-export function drawBreakTaskTable (table, { tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds, focusDuration, dayTotal }) {
+export function drawBreakTaskTable (table, { tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds, focusDuration, dayTotal, estimated }) {
   table.replaceChildren()
   if (tasks.length === 0) {
     table.append(cell('No tasks today.', 'empty'))
     return
   }
   const row = (...cells) => table.append(...cells)
-  appendHeading(row)
+  appendHeading(row, bookedLabel({ dayTotal, estimated }))
   for (const task of tasks) {
     const booked = task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`
     row(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(booked, 'duration'))
@@ -258,7 +264,7 @@ export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, i
   container.replaceChildren()
   if (dayTotal.incomplete) {
     const missing = isToday ? 'until Start is typed or the log has a first input today, with End after Start' : 'until Start and End are typed, with End after Start'
-    container.append(cell(`Books nothing ${missing}. Start and End are typed in Tasks and time.`, 'empty', 'incomplete'))
+    container.append(cell(`Books nothing ${missing}.`, 'empty', 'incomplete'))
     return
   }
   container.append(
