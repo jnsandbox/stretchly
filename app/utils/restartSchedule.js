@@ -1,19 +1,46 @@
 import { settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
+import { awaySpells } from './focusLogSummary.js'
+import { lineTime } from './logLines.js'
 
 // Takes no clock and no file, so every restart case can be tested from plain values.
-// A nextBreak of null means a full interval from the start.
+// A nextBreak of null means a full interval from the start. awayBreak is the break found in
+// the focus log, { endedAt, awayMilliseconds, cause }, for the break log, or null.
 export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, startTime }) {
   const writtenAtMilliseconds = Date.parse(savedSchedule?.writtenAt)
   const savedNextBreak = usableNextBreak(savedSchedule, settings)
-  if (Number.isNaN(writtenAtMilliseconds) || savedNextBreak === null) return { nextBreak: null }
+  if (Number.isNaN(writtenAtMilliseconds) || savedNextBreak === null) return { nextBreak: null, awayBreak: null }
   const closedMilliseconds = startTime - writtenAtMilliseconds
-  // focusLogLines holds only lines from the closed time; with none the log cannot say
-  // whether the user was away, so a closure as long as a natural break counts as one.
-  const focusLogCanAnswer = focusLogLines.length > 0
-  if (!focusLogCanAnswer && closedMilliseconds >= settings.get('naturalBreaksInactivityResetTime')) {
-    return { nextBreak: null }
+  const naturalBreakMilliseconds = settings.get('naturalBreaksInactivityResetTime')
+  const focusLogCanAnswer = focusLogLines.some(line =>
+    lineTime(line) >= writtenAtMilliseconds && lineTime(line) < startTime)
+  if (focusLogCanAnswer) {
+    const lastBreakAway = awaySpells(focusLogLines, startTime)
+      .filter(spell => spell.until > writtenAtMilliseconds && spell.until - spell.from >= naturalBreakMilliseconds)
+      .at(-1)
+    if (lastBreakAway) {
+      const nextBreak = firstBreakOfFreshCycle(settings, lastBreakAway.until)
+      return {
+        nextBreak: { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) },
+        awayBreak: { endedAt: lastBreakAway.until, awayMilliseconds: lastBreakAway.until - lastBreakAway.from, cause: lastBreakAway.cause }
+      }
+    }
+  } else if (closedMilliseconds >= naturalBreakMilliseconds) {
+    // With no line in the closed time the log cannot say whether the user was away, so a
+    // closure as long as a natural break counts as one.
+    return { nextBreak: null, awayBreak: null }
   }
-  return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) } }
+  return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) }, awayBreak: null }
+}
+
+// The break the planner would plan first after a break ending at breakEnd: the first place in
+// the mini/Long cycle, no postpones used, one interval of that place after breakEnd.
+function firstBreakOfFreshCycle (settings, breakEnd) {
+  const breakNumber = 1
+  const breakType = settingsPrefixAtCyclePosition(settings, breakNumber) === 'microbreak' ? 'mini' : 'long'
+  const miniBreakInterval = settings.get('microbreakInterval')
+  // With Mini breaks off a Long break takes the place of a whole cycle of Mini breaks.
+  const interval = settings.get('microbreak') ? miniBreakInterval : miniBreakInterval * (settings.get('breakInterval') + 1)
+  return { dueAt: breakEnd + interval, breakType, breakNumber, postponesNumber: 0, postponesOfCurrentBreak: 0 }
 }
 
 // A break that came due while closed waits one postpone time of its kind, so a start never
