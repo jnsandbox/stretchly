@@ -4,7 +4,7 @@
 const notWork = 'not-work'
 const noChoice = ''
 
-// Workspaces whose chats are unfolded, kept across redraws.
+// Workspaces and Brave sites whose chats or parts are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
 // Set while a task typed into the Add task field is saved, so the redrawn field takes the
 // cursor back for the next task.
@@ -258,7 +258,7 @@ export function drawUsage (usage, result, actions) {
   }
   for (const entry of result.entries) {
     const children = entry.chats || entry.parts || []
-    const foldable = Boolean(entry.chats)
+    const foldable = children.length > 0
     const unfolded = !foldable || unfoldedEntries.has(entry.name)
     const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
     if (foldable) {
