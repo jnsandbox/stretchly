@@ -1,24 +1,66 @@
-/* Native parts of the controls, such as the time picker icon and the dropdown list, follow the scheme. */
-:root {
-  color-scheme: light dark;
+/* The view takes the Long break window's look: the mainColor background, which the
+   renderer sets as --main-background, with light text and controls drawn as translucent
+   white on it. Snow White (body.ffffff) turns it around to dark text, as the break window does. */
+body {
+  --text: #FFFFFF;
+  --quiet-text: rgba(255, 255, 255, 0.72);
+  --control-bg: rgba(255, 255, 255, 0.12);
+  --control-border: rgba(255, 255, 255, 0.28);
+  --control-hover-border: rgba(255, 255, 255, 0.5);
+  --button-bg: rgba(255, 255, 255, 0.16);
+  --button-hover-bg: rgba(255, 255, 255, 0.26);
+  --button-active-bg: rgba(255, 255, 255, 0.38);
+  --focus-ring: rgba(255, 255, 255, 0.85);
+  --warning-text: #FFE29A;
+  --warning-bg: rgba(255, 226, 154, 0.14);
+  /* Native parts of the controls, such as the time picker icon, are drawn light on the colour. */
+  color-scheme: dark;
+  background-color: var(--main-background);
+  color: var(--text);
+}
+
+body.ffffff {
+  --text: #000000;
+  --quiet-text: rgba(0, 0, 0, 0.62);
+  --control-bg: rgba(0, 0, 0, 0.04);
+  --control-border: rgba(0, 0, 0, 0.25);
+  --control-hover-border: rgba(0, 0, 0, 0.45);
+  --button-bg: rgba(0, 0, 0, 0.06);
+  --button-hover-bg: rgba(0, 0, 0, 0.12);
+  --button-active-bg: rgba(0, 0, 0, 0.2);
+  --focus-ring: rgba(0, 0, 0, 0.7);
+  --warning-text: #8A4B00;
+  --warning-bg: rgba(220, 140, 0, 0.12);
+  color-scheme: light;
 }
 
 .tasks-time {
-  font-size: 13px;
-  letter-spacing: -0.08px;
-  padding: 16px 24px 40px;
+  font-family: 'Noto Sans Light', 'Noto Sans Arabic Light',
+    'Noto Sans CJK KR Light',
+    'Noto Sans Devanagari Light',
+    'Noto Sans Gujarati Light', 'Noto Sans Gurmukhi Light',
+    'Noto Sans Hebrew Light';
+  font-size: 17px;
+  font-weight: 300;
+  letter-spacing: 0.25px;
+  line-height: 1.5;
+  margin: 0 auto;
+  max-width: 1100px;
+  padding: 32px 48px 64px;
 }
 
 .tasks-time h1 {
-  font-size: 18px;
+  font-size: 30px;
+  font-weight: 300;
+  letter-spacing: 0.44px;
   margin: 0;
 }
 
 .tasks-time .day-heading {
   align-items: center;
-  column-gap: 12px;
+  column-gap: 16px;
   display: flex;
-  margin: 0 0 16px;
+  margin: 0 0 20px;
 }
 
 #day-picker {
@@ -26,30 +68,38 @@
 }
 
 .tasks-time h2 {
-  font-size: 14px;
-  margin: 20px 0 8px;
+  font-size: 22px;
+  font-weight: 300;
+  letter-spacing: 0.32px;
+  margin: 40px 0 14px;
 }
 
 #saving-note {
-  margin: -8px 0 16px;
+  margin: -8px 0 24px;
 }
 
+.tasks-time .warning,
 #error {
-  color: #D0021B;
+  background-color: var(--warning-bg);
+  border-radius: 8px;
+  color: var(--warning-text);
+  padding: 8px 14px;
 }
 
 /* Pinned to the corner so the confirmation shows wherever the window is scrolled to. */
 .saved {
-  background-color: var(--main-bg-color);
-  border: 1px solid var(--field-border-color);
-  border-radius: 6px;
-  bottom: 12px;
-  font-size: 12px;
+  background-color: var(--main-background);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  bottom: 16px;
+  color: var(--text);
+  font-family: 'Noto Sans Light';
+  font-size: 15px;
   opacity: 0;
-  padding: 4px 10px;
+  padding: 6px 14px;
   pointer-events: none;
   position: fixed;
-  right: 16px;
+  right: 20px;
   transition: opacity 0.3s;
 }
 
@@ -58,33 +108,33 @@
 }
 
 .saved.failed {
-  color: #D0021B;
+  color: var(--warning-text);
 }
 
 #start,
 #end,
 #breaks {
   align-items: center;
-  column-gap: 12px;
+  column-gap: 16px;
   display: flex;
 }
 
 #end,
 #breaks {
-  margin-top: 8px;
+  margin-top: 12px;
 }
 
 /* Lines the Start and End fields up under each other. */
 #start .label,
 #end .label {
-  min-width: 36px;
+  min-width: 48px;
 }
 
 #start input[type="text"],
 #end input[type="text"],
 #breaks input[type="text"],
 #task-totals input.booked {
-  width: 88px;
+  width: 110px;
 }
 
 #task-totals input.booked {
@@ -93,7 +143,7 @@
 }
 
 .tasks-time .hint {
-  opacity: 0.75;
+  color: var(--quiet-text);
 }
 
 #task-totals,
@@ -101,10 +151,10 @@
 #day-total,
 #left-out {
   align-items: center;
-  column-gap: 16px;
+  column-gap: 20px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(240px, 1fr);
-  row-gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(260px, 1fr);
+  row-gap: 12px;
 }
 
 #task-totals {
@@ -122,10 +172,10 @@
 
 #calls {
   align-items: center;
-  column-gap: 16px;
+  column-gap: 20px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto auto minmax(200px, 1fr) auto;
-  row-gap: 8px;
+  row-gap: 12px;
 }
 
 #task-totals > .empty,
@@ -135,7 +185,14 @@
 #calls > .empty,
 #left-out > .actions {
   grid-column: 1 / -1;
-  opacity: 0.75;
+}
+
+#task-totals > .empty,
+#usage > .empty,
+#day-total > .empty:not(.warning),
+#left-out > .empty,
+#calls > .empty {
+  color: var(--quiet-text);
 }
 
 .tasks-time .name {
@@ -153,31 +210,32 @@
 }
 
 .tasks-time .child {
-  opacity: 0.75;
+  color: var(--quiet-text);
 }
 
 .tasks-time .name.child {
-  padding-left: 24px;
+  padding-left: 28px;
 }
 
 .tasks-time input,
 .tasks-time select,
 .tasks-time button {
-  border: 1px solid var(--field-border-color);
-  border-radius: 6px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
   box-sizing: border-box;
+  color: var(--text);
   font-family: inherit;
-  font-size: 13px;
-  height: 30px;
+  font-size: 16px;
+  font-weight: inherit;
+  height: 38px;
   letter-spacing: inherit;
 }
 
 .tasks-time input,
 .tasks-time select {
-  background-color: var(--field-bg);
+  background-color: var(--control-bg);
   box-shadow: none;
-  color: var(--main-color);
-  padding: 0 8px;
+  padding: 0 10px;
 }
 
 .tasks-time input[type="text"],
@@ -186,8 +244,8 @@
 }
 
 .tasks-time input::placeholder {
-  color: var(--main-color);
-  opacity: 0.45;
+  color: var(--text);
+  opacity: 0.5;
 }
 
 /* No arrow comes with an unstyled select, and the page's policy allows no image URLs, so gradients draw it. */
@@ -195,91 +253,98 @@
   background-image:
     linear-gradient(45deg, transparent 50%, currentColor 50%),
     linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%;
+  background-position: calc(100% - 17px) 55%, calc(100% - 12px) 55%;
   background-repeat: no-repeat;
   background-size: 5px 5px;
   cursor: pointer;
-  padding-right: 28px;
+  padding-right: 32px;
   text-overflow: ellipsis;
+}
+
+/* The open list is drawn on the same colour as the view. */
+.tasks-time option {
+  background-color: var(--main-background);
+  color: var(--text);
 }
 
 .tasks-time input:hover,
 .tasks-time select:hover {
-  border-color: var(--field-hover-border-color);
+  border-color: var(--control-hover-border);
 }
 
 .tasks-time button {
-  background: var(--button-bg-color);
+  background: var(--button-bg);
   box-shadow: none;
-  color: var(--button-color);
-  padding: 0 14px;
+  padding: 0 18px;
   white-space: nowrap;
 }
 
 .tasks-time button:hover {
-  background: var(--button-hover-bg-color);
+  background: var(--button-hover-bg);
 }
 
 .tasks-time button:disabled {
-  background: var(--button-bg-color);
+  background: var(--button-bg);
   cursor: default;
   opacity: 0.45;
 }
 
 .tasks-time input:focus,
 .tasks-time select:focus {
-  border-color: var(--focus-ring-color);
+  border-color: var(--focus-ring);
 }
 
 .tasks-time input:focus-visible,
 .tasks-time select:focus-visible,
 .tasks-time button:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 1px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 /* Removing a task is a quiet action on each row, kept smaller than the fields beside it. */
 #task-totals button {
   background: transparent;
-  font-size: 12px;
-  height: 26px;
+  font-size: 14px;
+  height: 32px;
   justify-self: start;
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 #task-totals button:hover {
-  background: var(--button-bg-color);
+  background: var(--button-bg);
 }
 
 .tasks-time button:active:not(:disabled),
 #task-totals button:active {
-  background: var(--button-push-bg);
-  border-color: transparent;
-  color: #FFFFFF;
+  background: var(--button-active-bg);
 }
 
 .tasks-time .heading,
 .tasks-time .note {
-  opacity: 0.75;
+  color: var(--quiet-text);
 }
 
 .tasks-time .sum {
   font-weight: bold;
 }
 
-.tasks-time .incomplete {
-  color: #D0021B;
+/* Marks a day without Start or End beside the heading, as a quiet label rather than an alarm. */
+.tasks-time .tag {
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  font-size: 14px;
+  padding: 1px 10px;
 }
 
 #left-out > .actions {
   align-items: center;
   display: flex;
-  gap: 12px;
+  gap: 16px;
 }
 
 #hours-export {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 12px 20px;
 }
