@@ -180,6 +180,34 @@ describe('the task-hours day result', () => {
     expect(result.notWorkSeconds).toBe(1080)
   })
 
+  it('lists a site part of a minute or more and books it to its own task, the shorter parts going to the rest line', async () => {
+    const brave = (clock, title) => retitle(clock, 1, 'brave-browser.desktop', `${title} - Brave`)
+    await writeFocusLog([
+      focus('08:00:00', 1, 'brave-browser.desktop', 'Town Square - Ambee Mattermost - Brave'),
+      brave('08:20:00', 'jelmer - Ambee Mattermost'),
+      brave('08:23:00', 'Quick question - Ambee Mattermost'),
+      brave('08:23:40', 'Off-topic - Ambee Mattermost'),
+      event('08:24:20', 'lock')
+    ])
+    const module = taskHours()
+    const meetings = module.createTask('Meetings')
+    const design = module.createTask('Design')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Brave · Mattermost', task: meetings.id })
+    module.assign({ date, entry: 'Brave · Mattermost', part: 'jelmer', task: design.id })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Brave · Mattermost')).toMatchObject({
+      task: meetings.id,
+      parts: [
+        { name: 'Town Square', seconds: 1200, task: null },
+        { name: 'jelmer', seconds: 180, duration: '3m', task: design.id },
+        { name: 'other chats', seconds: 80, task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1280, Design: 180 })
+  })
+
   it('takes a task marked done out of the open tasks and keeps its assignments', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),

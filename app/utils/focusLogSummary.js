@@ -13,7 +13,10 @@ const braveAppId = 'brave-browser.desktop'
 // Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
 // a break or in the Tasks and time view is not time on any task.
 export const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
-const sitePartSeconds = 5 * 60
+// Tasks and time lists a site's parts from a minute, so each can take a task; the break window
+// lists only the longer ones.
+const sitePartSeconds = 60
+const breakWindowSitePartSeconds = 5 * 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
 const braveSites = [
@@ -358,7 +361,7 @@ function addSeconds (secondsPerEntry, name, seconds) {
 
 // Ranks the time per entry: one entry per app, with VS Code split by workspace, Brave
 // split by site where known, and other Brave pages of 10 minutes or more on their own.
-function rankedUsage (windows) {
+function rankedUsage (windows, shortestSitePartSeconds) {
   const desktopNames = new Map()
   const secondsPerEntry = new Map()
   const secondsPerBravePage = new Map()
@@ -380,16 +383,16 @@ function rankedUsage (windows) {
   }
   return [...secondsPerEntry].map(([name, seconds]) => {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-    const parts = site ? listedSiteParts(site, secondsPerSitePart.get(name), seconds) : []
+    const parts = site ? listedSiteParts(site, secondsPerSitePart.get(name), seconds, shortestSitePartSeconds) : []
     return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's parts of 5 minutes or more, then the rest on one line. With none that long the
-// site's total stands alone.
-function listedSiteParts (site, secondsPerPart, siteSeconds) {
+// A site's parts of `shortestSitePartSeconds` or more, then the rest on one line. With none
+// that long the site's total stands alone.
+function listedSiteParts (site, secondsPerPart, siteSeconds, shortestSitePartSeconds) {
   const listed = [...secondsPerPart]
-    .filter(([name, seconds]) => name !== null && seconds >= sitePartSeconds)
+    .filter(([name, seconds]) => name !== null && seconds >= shortestSitePartSeconds)
     .map(([name, seconds]) => ({ name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
@@ -404,10 +407,10 @@ function withDuration ({ name, seconds, parts }) {
   return entry
 }
 
-// Returns the entries the break window lists, in seconds: the top 15 of 10 minutes or more,
+// Returns the entries Tasks and time and the break window list, in seconds: the top 15 of 10 minutes or more,
 // then the rest as Other once it reaches a minute, since durations round down to whole minutes.
-export function listedEntries (windows) {
-  const ranked = rankedUsage(windows)
+export function listedEntries (windows, { shortestSitePartSeconds = sitePartSeconds } = {}) {
+  const ranked = rankedUsage(windows, shortestSitePartSeconds)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
   const restSeconds = ranked.filter(entry => !listed.includes(entry)).reduce((total, entry) => total + entry.seconds, 0)
   if (restSeconds >= 60) listed.push({ name: otherEntryName, seconds: restSeconds })
@@ -415,7 +418,7 @@ export function listedEntries (windows) {
 }
 
 function listedUsage (windows) {
-  return listedEntries(windows).map(withDuration)
+  return listedEntries(windows, { shortestSitePartSeconds: breakWindowSitePartSeconds }).map(withDuration)
 }
 
 export function durationText (seconds) {

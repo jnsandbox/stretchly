@@ -5,7 +5,7 @@ const notWork = 'not-work'
 const noChoice = ''
 const newTaskChoice = 'new-task'
 
-// Workspaces whose chats are unfolded, kept across redraws.
+// Workspaces and Brave sites whose chats or parts are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
 // A typed time of day that typing more cannot change, so it is stored as it is typed; shorter
 // forms such as `8` or `830` wait for Enter or leaving the field. The module checks hours and minutes.
@@ -231,7 +231,7 @@ export function drawUsage (usage, result, actions) {
   }
   for (const entry of result.entries) {
     const children = entry.chats || entry.parts || []
-    const foldable = Boolean(entry.chats)
+    const foldable = children.length > 0
     const unfolded = !foldable || unfoldedEntries.has(entry.name)
     const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
     if (foldable) {
