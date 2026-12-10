@@ -747,7 +747,7 @@ function workStartedToday () {
   }
 }
 
-// A broken task-hours file must not keep a break from showing, so the day line then gives only the break counts.
+// A broken task-hours file must not keep a break from showing, so of the day's lines only the break counts then show.
 function todaysTaskHours () {
   try {
     return taskHours.dayResult()
@@ -981,7 +981,7 @@ function startBreak ({ startedEarly = false } = {}) {
   breakLog.noteBreakShown({ breakType: 'long', startedEarly })
 
   const { headline, dayLines, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
-  // The window draws the day line where a text given on the command line would go.
+  // The window draws the day's lines where a text given on the command line would go.
   const windowText = [headline, null]
   const idea = nextIdea ? (nextIdea.map((val, index) => val || windowText[index])) : windowText
   nextIdea = null

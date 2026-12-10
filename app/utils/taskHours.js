@@ -119,10 +119,6 @@ function roomChoice (assignedParts, call) {
   return spelling === undefined ? null : assignedParts[spelling]
 }
 
-// A room name half typed into the address bar shows as a room for seconds, so a shorter
-// call is not proposed.
-const minimumCallSeconds = 60
-
 // A call runs to the end of its last focus, since a focused tab may log nothing new. The
 // last spelling seen names a room, because the page title replaces its address.
 function proposedCalls (lines, stretches, { from, until }) {
@@ -572,6 +568,9 @@ export default class TaskHours {
     const focusOnly = new Set(this.focusOnlyJitsiRooms().map(callIdentity))
     const editedTimesPerCall = storedDay.calls || {}
     const assignedParts = ((storedDay.assignments || {})[jitsiEntryName] || {}).parts || {}
+    // A room name half typed into the address bar shows as a room for seconds, so an
+    // unedited call with less working time than this is dropped.
+    const minimumCallSeconds = 60
     const calls = proposedCalls(lines, stretches, { from: midnight, until: dayEnd })
       .filter(call => !focusOnly.has(call.identity))
       .map(call => {
