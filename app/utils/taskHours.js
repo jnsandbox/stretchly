@@ -492,7 +492,11 @@ export default class TaskHours {
     const workingSecondsPerTask = new Map()
     let noTaskSeconds = 0
     let focusSeconds = 0
-    const addTime = (task, interval) => {
+    const listedTasks = storedDay.tasks || []
+    const dayTaskIds = new Set(listedTasks.map(task => task.id))
+    const addTime = (assignedTask, interval) => {
+      // An old assignment to a task the day does not hold counts as no task.
+      const task = assignedTask === notWork || dayTaskIds.has(assignedTask) ? assignedTask : null
       focusSeconds += (interval.until - interval.from) / 1000
       if (task === null) noTaskSeconds += (interval.until - interval.from) / 1000
       addSeconds(secondsPerTask, task, (interval.until - interval.from) / 1000)
@@ -508,7 +512,6 @@ export default class TaskHours {
     for (const segment of callSegments) addTime(segment.task, segment)
 
     const handSetQuartersPerTask = storedDay.handSetQuartersPerTask || {}
-    const listedTasks = storedDay.tasks || []
     const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
