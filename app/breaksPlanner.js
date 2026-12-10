@@ -5,9 +5,16 @@ import DndManager from './utils/dndManager.js'
 import AppExclusionsManager from './utils/appExclusionsManager.js'
 import GnomeSession from './utils/gnomeSession.js'
 import log from 'electron-log/main.js'
+import { intervalBetweenBreaks, settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './utils/breakTypes.js'
 
 // The idle time from which the natural-break monitor counts the user as away.
 const idleCountsAsAwayMilliseconds = 20000
+
+// A break started early keeps its mark when it shows again after a pause or a restart,
+// which its first showing already recorded.
+function startArgumentsShownAgain (keptBreak) {
+  return keptBreak ? { startedEarly: true, shownAgain: true } : undefined
+}
 
 class BreaksPlanner extends EventEmitter {
   constructor (settings) {
@@ -22,6 +29,9 @@ class BreaksPlanner extends EventEmitter {
     this.isPaused = false
     // Where the schedule stood when a pause began, to pick up from when it ends.
     this.pointToResumeFrom = null
+    // Postponing a break started early brings back the break it stepped in front of;
+    // any other end of the early break drops it.
+    this.keptBreak = null
     this.pollersSuspended = false
     this.areSchedulesHeld = false
     this.gnomeSession = new GnomeSession()
@@ -127,51 +137,21 @@ class BreaksPlanner extends EventEmitter {
   nextBreak () {
     this.postponesNumber = 0
     this.postponesOfCurrentBreak = 0
+    this.keptBreak = null
     if (this.scheduler) this.scheduler.cancel()
-    const shouldBreak = this.settings.get('break')
-    const shouldMicrobreak = this.settings.get('microbreak')
-    const interval = this.settings.get('microbreakInterval')
-    const breakNotification = this.settings.get('breakNotification')
-    const breakNotificationInterval = this.settings.get('breakNotificationInterval')
-    const microbreakNotification = this.settings.get('microbreakNotification')
-    const microbreakNotificationInterval = this.settings.get('microbreakNotificationInterval')
-    if (!shouldBreak && shouldMicrobreak) {
-      if (microbreakNotification) {
-        this.scheduler = new Scheduler(() => this.emit('startMicrobreakNotification'), interval - microbreakNotificationInterval, 'startMicrobreakNotification')
-      } else {
-        this.scheduler = new Scheduler(() => this.emit('startMicrobreak'), interval, 'startMicrobreak')
-      }
-    } else if (shouldBreak && !shouldMicrobreak) {
-      if (breakNotification) {
-        this.scheduler = new Scheduler(() => this.emit('startBreakNotification'), interval * (this.settings.get('breakInterval') + 1) - breakNotificationInterval, 'startBreakNotification')
-      } else {
-        this.scheduler = new Scheduler(() => this.emit('startBreak'), interval * (this.settings.get('breakInterval') + 1), 'startBreak')
-      }
-    } else if (shouldBreak && shouldMicrobreak) {
-      this.breakNumber = this.breakNumber + 1
-      const breakInterval = this.settings.get('breakInterval') + 1
-      if (this.breakNumber % breakInterval === 0) {
-        if (breakNotification) {
-          this.scheduler = new Scheduler(() => this.emit('startBreakNotification'), interval - breakNotificationInterval, 'startBreakNotification')
-        } else {
-          this.scheduler = new Scheduler(() => this.emit('startBreak'), interval, 'startBreak')
-        }
-      } else {
-        if (microbreakNotification) {
-          this.scheduler = new Scheduler(() => this.emit('startMicrobreakNotification'), interval - microbreakNotificationInterval, 'startMicrobreakNotification')
-        } else {
-          this.scheduler = new Scheduler(() => this.emit('startMicrobreak'), interval, 'startMicrobreak')
-        }
-      }
+    if (this.settings.get('break') && this.settings.get('microbreak')) this.breakNumber += 1
+    if (this._scheduledBreakType === undefined) {
+      this._planScheduler()
+      return
     }
-    this._planScheduler()
+    this._planBreakIn(intervalBetweenBreaks(this.settings))
   }
 
   nextBreakAfterNotification () {
     this.scheduler.cancel()
     const scheduledBreakType = this._scheduledBreakType
     const breakNotificationInterval = this.settings.get(`${scheduledBreakType}NotificationInterval`)
-    const eventName = `start${scheduledBreakType.charAt(0).toUpperCase() + scheduledBreakType.slice(1)}`
+    const eventName = this._startEventName(scheduledBreakType)
     this.scheduler = new Scheduler(() => this.emit(eventName), breakNotificationInterval, eventName)
     this._planScheduler()
   }
@@ -187,24 +167,66 @@ class BreaksPlanner extends EventEmitter {
 
   postponeCurrentBreak () {
     this.scheduler.cancel()
-    this.postponesNumber += 1
-    this.postponesOfCurrentBreak += 1
-    let postponeTime, eventName
-    const scheduledBreakType = this._scheduledBreakType
-    const notification = this.settings.get(`${scheduledBreakType}Notification`)
-    if (notification && this.settings.get(`${scheduledBreakType}PostponeTime`) > this.settings.get(`${scheduledBreakType}NotificationInterval`)) {
-      postponeTime = this.settings.get(`${scheduledBreakType}PostponeTime`) - this.settings.get(`${scheduledBreakType}NotificationInterval`)
-      eventName = `start${scheduledBreakType.charAt(0).toUpperCase() + scheduledBreakType.slice(1)}Notification`
+    const postponeTime = this.settings.get(`${this._scheduledBreakType}PostponeTime`)
+    const keptBreak = this.keptBreak
+    if (keptBreak) {
+      // The early break is dropped and its postpone counts against nothing.
+      this._restorePlannedBreak({ cyclePlace: keptBreak.cyclePlace, keptBreak: null })
+      this._planBreakIn(Math.max(keptBreak.dueAt - Date.now(), postponeTime))
     } else {
-      postponeTime = this.settings.get(`${scheduledBreakType}PostponeTime`)
-      eventName = `start${scheduledBreakType.charAt(0).toUpperCase() + scheduledBreakType.slice(1)}`
+      this.postponesNumber += 1
+      this.postponesOfCurrentBreak += 1
+      this._planBreakIn(postponeTime)
     }
-    this.scheduler = new Scheduler(() => this.emit(eventName), postponeTime, eventName)
-    this._planScheduler()
     this.emit('updateToolTip')
   }
 
+  _planBreakIn (timeUntilBreak, startArguments) {
+    const { func, timeLeft, reference } = this._breakTimerIn(timeUntilBreak, this._scheduledBreakType, startArguments)
+    this.scheduler = new Scheduler(func, timeLeft, reference)
+    this._planScheduler()
+  }
+
+  // The warning, or the start when the break comes sooner than its warning would. A break
+  // with startArguments starts without a warning, as a skip ahead does, so the arguments reach its start.
+  _breakTimerIn (timeUntilBreak, scheduledBreakType, startArguments) {
+    const startEventName = this._startEventName(scheduledBreakType)
+    const notification = this.settings.get(`${scheduledBreakType}Notification`)
+    const notificationInterval = this.settings.get(`${scheduledBreakType}NotificationInterval`)
+    if (!startArguments && notification && timeUntilBreak > notificationInterval) {
+      const warningEventName = `${startEventName}Notification`
+      return { func: () => this.emit(warningEventName), timeLeft: timeUntilBreak - notificationInterval, reference: warningEventName }
+    }
+    return { func: () => this.emit(startEventName, startArguments), timeLeft: timeUntilBreak, reference: startEventName }
+  }
+
+  _startEventName (scheduledBreakType) {
+    return `start${scheduledBreakType.charAt(0).toUpperCase() + scheduledBreakType.slice(1)}`
+  }
+
+  // A break started early goes by its own postpones; the limit counts the postpones of
+  // the break it stepped in front of only once that break comes back.
+  get canPostponeCurrentBreak () {
+    const settingsPrefix = settingsPrefixOfBreakType[this.plannedBreakType]
+    if (!settingsPrefix) return false
+    const postponesLimit = this.settings.get(`${settingsPrefix}PostponesLimit`)
+    const postponesUsed = this.keptBreak ? this.postponesOfCurrentBreak : this.postponesNumber
+    return this.settings.get(`${settingsPrefix}Postpone`) && postponesUsed < postponesLimit && postponesLimit > 0
+  }
+
+  // A second skip ahead keeps the break the first one stepped in front of.
+  _rememberKeptBreak () {
+    if (this.keptBreak || this.plannedBreakType === null) return
+    this.keptBreak = {
+      breakType: this.plannedBreakType,
+      cyclePlace: this._cyclePlace,
+      // A showing break has no time left and is due at once.
+      dueAt: Date.now() + Math.max(this.timeToNextBreak ?? 0, 0)
+    }
+  }
+
   skipToMicrobreak (delay = 100) {
+    this._rememberKeptBreak()
     this.scheduler.cancel()
     this.postponesOfCurrentBreak = 0
     const shouldBreak = this.settings.get('break')
@@ -222,6 +244,7 @@ class BreaksPlanner extends EventEmitter {
   }
 
   skipToBreak (delay = 100) {
+    this._rememberKeptBreak()
     this.scheduler.cancel()
     this.postponesOfCurrentBreak = 0
     const shouldBreak = this.settings.get('break')
@@ -236,11 +259,13 @@ class BreaksPlanner extends EventEmitter {
   }
 
   clear () {
-    this.scheduler.cancel()
+    this.scheduler?.cancel()
     this.breakNumber = 0
     this.postponesNumber = 0
     this.postponesOfCurrentBreak = 0
     this.pointToResumeFrom = null
+    this.keptBreak = null
+    this.emit('scheduleChanged')
   }
 
   pause (milliseconds) {
@@ -289,24 +314,36 @@ class BreaksPlanner extends EventEmitter {
   _currentPoint () {
     const breakType = this.plannedBreakType
     if (breakType === null) return null
-    const counts = {
-      breakType,
+    const plannedBreak = { breakType, cyclePlace: this._cyclePlace, keptBreak: this.keptBreak }
+    const { reference, func } = this.scheduler
+    if (reference === 'finishMicrobreak' || reference === 'finishBreak') return this._resumePoint(plannedBreak, 0)
+    return { ...plannedBreak, reference, func, timeLeft: Math.max(this.scheduler.timeLeft, 0) }
+  }
+
+  // A point to resume from that brings plannedBreak millisecondsToBreak later.
+  _resumePoint (plannedBreak, millisecondsToBreak) {
+    const startArguments = startArgumentsShownAgain(plannedBreak.keptBreak)
+    return { ...plannedBreak, ...this._breakTimerIn(millisecondsToBreak, settingsPrefixOfBreakType[plannedBreak.breakType], startArguments) }
+  }
+
+  // Where the planned break sits in the Mini/Long cycle and the postpones it has used.
+  get _cyclePlace () {
+    return {
       breakNumber: this.breakNumber,
       postponesNumber: this.postponesNumber,
       postponesOfCurrentBreak: this.postponesOfCurrentBreak
     }
-    const { reference, func } = this.scheduler
-    if (reference === 'finishMicrobreak' || reference === 'finishBreak') {
-      const eventName = reference === 'finishMicrobreak' ? 'startMicrobreak' : 'startBreak'
-      return { ...counts, reference: eventName, func: () => this.emit(eventName), timeLeft: 0 }
-    }
-    return { ...counts, reference, func, timeLeft: Math.max(this.scheduler.timeLeft, 0) }
   }
 
-  _resumeFrom ({ breakNumber, postponesNumber, postponesOfCurrentBreak, reference, func, timeLeft }) {
-    this.breakNumber = breakNumber
-    this.postponesNumber = postponesNumber
-    this.postponesOfCurrentBreak = postponesOfCurrentBreak
+  _restorePlannedBreak ({ cyclePlace, keptBreak }) {
+    this.breakNumber = cyclePlace.breakNumber
+    this.postponesNumber = cyclePlace.postponesNumber
+    this.postponesOfCurrentBreak = cyclePlace.postponesOfCurrentBreak
+    this.keptBreak = keptBreak
+  }
+
+  _resumeFrom ({ cyclePlace, keptBreak, reference, func, timeLeft }) {
+    this._restorePlannedBreak({ cyclePlace, keptBreak })
     this.scheduler = new Scheduler(func, Math.max(timeLeft, this._firstPollerAnswerMilliseconds), reference)
     this._planScheduler()
   }
@@ -338,6 +375,63 @@ class BreaksPlanner extends EventEmitter {
   _planScheduler () {
     this.scheduler.plan()
     if (this.areSchedulesHeld) this.scheduler.hold()
+    this.emit('scheduleChanged')
+  }
+
+  // The schedule in clock times for a restart; a pause's resume point stays time left,
+  // because its due time only exists once the pause ends.
+  savedSchedule () {
+    const writtenAtMilliseconds = Date.now()
+    const point = this._currentPoint()
+    const nextBreak = point && {
+      dueAt: new Date(writtenAtMilliseconds + this._millisecondsToBreakAt(point)).toISOString(),
+      ...this._savedPlannedBreak(point)
+    }
+    let pause = null
+    if (this.isPaused) {
+      pause = {
+        endsAt: new Date(writtenAtMilliseconds + this.scheduler.timeLeft).toISOString(),
+        resumesFrom: this.pointToResumeFrom && {
+          millisecondsLeft: this._millisecondsToBreakAt(this.pointToResumeFrom),
+          ...this._savedPlannedBreak(this.pointToResumeFrom)
+        }
+      }
+    }
+    return { writtenAt: new Date(writtenAtMilliseconds).toISOString(), nextBreak, pause }
+  }
+
+  // Time left to the break itself, past its warning.
+  _millisecondsToBreakAt ({ breakType, reference, timeLeft }) {
+    const warningMilliseconds = reference.endsWith('Notification')
+      ? this.settings.get(`${settingsPrefixOfBreakType[breakType]}NotificationInterval`)
+      : 0
+    return timeLeft + warningMilliseconds
+  }
+
+  _savedPlannedBreak ({ breakType, cyclePlace, keptBreak }) {
+    return {
+      breakType,
+      cyclePlace,
+      keptBreak: keptBreak && { ...keptBreak, dueAt: new Date(keptBreak.dueAt).toISOString() }
+    }
+  }
+
+  // Plans what the restart rule decided. The kind of each break follows from its cycle
+  // position, which the restart rule has checked against the saved kind.
+  restoreSchedule ({ nextBreak, pause }) {
+    if (pause) {
+      this.pause(Math.max(pause.endsAt - Date.now(), 0))
+      if (pause.resumesFrom) {
+        const { millisecondsLeft, ...plannedBreak } = pause.resumesFrom
+        this.pointToResumeFrom = this._resumePoint(plannedBreak, millisecondsLeft)
+      }
+    } else if (nextBreak) {
+      this.scheduler?.cancel()
+      this._restorePlannedBreak(nextBreak)
+      this._planBreakIn(Math.max(nextBreak.dueAt - Date.now(), 0), startArgumentsShownAgain(nextBreak.keptBreak))
+    } else {
+      this.nextBreak()
+    }
   }
 
   correctScheduler () {
@@ -358,18 +452,7 @@ class BreaksPlanner extends EventEmitter {
   }
 
   get _scheduledBreakType () {
-    const shouldBreak = this.settings.get('break')
-    const shouldMicrobreak = this.settings.get('microbreak')
-    const breakInterval = this.settings.get('breakInterval') + 1
-    let scheduledBreakType
-    if (shouldBreak && shouldMicrobreak) {
-      scheduledBreakType = this.breakNumber % breakInterval !== 0 ? 'microbreak' : 'break'
-    } else if (!shouldBreak) {
-      scheduledBreakType = 'microbreak'
-    } else if (!shouldMicrobreak) {
-      scheduledBreakType = 'break'
-    }
-    return scheduledBreakType
+    return settingsPrefixAtCyclePosition(this.settings, this.breakNumber)
   }
 
   naturalBreaks (shouldUse) {

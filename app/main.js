@@ -35,6 +35,9 @@ import BreakLog from './utils/breakLog.js'
 import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
 import TaskHours from './utils/taskHours.js'
+import { keepScheduleSaved, readSavedSchedule } from './utils/breakScheduleFile.js'
+import { closedAt, scheduleOnRestart } from './utils/restartSchedule.js'
+import { defaultFocusLogPath, readFocusLogSince } from './utils/focusLogSummary.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -98,6 +101,7 @@ let updateChecker
 let currentTrayIconPath = null
 let currentTrayMenuTemplate = null
 let trayUpdateIntervalObj = null
+let stopSavingBreakSchedule = null
 let endBreakShortcutSupported
 
 if (insideWindowsPortable()) {
@@ -213,6 +217,7 @@ app.on('before-quit', (event) => {
     event.preventDefault()
   } else {
     breakLog?.recordQuit({ millisecondsToNextBreak: breakPlanner?.timeToNextBreak ?? null })
+    stopSavingBreakSchedule?.()
     globalShortcut.unregisterAll()
     // Clean up D-Bus connections
     if (autostartManager) {
@@ -224,6 +229,38 @@ app.on('before-quit', (event) => {
     }
   }
 })
+
+function breakScheduleFilePath () {
+  return join(app.getPath('userData'), 'break-schedule.json')
+}
+
+// Decides the schedule from the one saved before Stretchly last closed and the focus log
+// for the time it was closed, read from before that time so a stretch away is measured whole.
+function scheduleDecidedAtStart () {
+  const startTime = Date.now()
+  const savedSchedule = readSavedSchedule(breakScheduleFilePath())
+  const closedAtMilliseconds = closedAt(savedSchedule)
+  const focusLogLines = Number.isNaN(closedAtMilliseconds) ? [] : readFocusLogSince(defaultFocusLogPath, closedAtMilliseconds, startTime).lines
+  return scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
+}
+
+function planFirstBreak (decision) {
+  breakPlanner.restoreSchedule(decision)
+  const awaySource = decision.awayBreak
+    ? `after a break away (${decision.awayBreak.cause}) while closed, ended at ${new Date(decision.awayBreak.endedAt).toISOString()}`
+    : null
+  if (decision.pause) {
+    const pauseEnd = `keeping the saved pause until ${new Date(decision.pause.endsAt).toISOString()}`
+    log.info(`Stretchly: ${pauseEnd}${awaySource ? `, breaks start over at its end ${awaySource}` : ''}`)
+  } else if (decision.nextBreak) {
+    const scheduleSource = awaySource ? `starting breaks over ${awaySource}` : 'keeping the saved schedule'
+    log.info(`Stretchly: ${scheduleSource}, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
+  } else if (decision.closedTimeCountedAsBreak) {
+    log.info('Stretchly: starting a full interval, the time closed counts as a break')
+  } else {
+    log.info('Stretchly: starting a full interval, no saved schedule to keep')
+  }
+}
 
 async function initialize (isAppStart = true) {
   if (!gotTheLock) {
@@ -352,11 +389,6 @@ async function initialize (isAppStart = true) {
       })
     })
   }
-  // After the settings store, which creates the userData folder on a first run.
-  if (!breakLog) {
-    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
-    breakLog.recordStart()
-  }
   if (!taskHours) {
     taskHours = new TaskHours({
       filePath: join(app.getPath('userData'), 'task-hours.json'),
@@ -364,9 +396,16 @@ async function initialize (isAppStart = true) {
       focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
     })
   }
+  // After the settings store, which creates the userData folder on a first run. The schedule
+  // is decided before the start line, which a break found in the focus log must precede.
   if (!breakPlanner) {
+    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
+    const restartDecision = scheduleDecidedAtStart()
+    if (restartDecision.awayBreak) breakLog.recordFoundAwayBreak(restartDecision.awayBreak)
+    breakLog.recordStart()
+    if (restartDecision.pause) breakLog.noteCarriedPause()
     breakPlanner = new BreaksPlanner(settings)
-    breakPlanner.nextBreak()
+    planFirstBreak(restartDecision)
     breakPlanner.on('startMicrobreakNotification', () => { startMicrobreakNotification() })
     breakPlanner.on('startBreakNotification', () => { startBreakNotification() })
     breakPlanner.on('startMicrobreak', (start) => { startMicrobreak(start) })
@@ -405,6 +444,11 @@ async function initialize (isAppStart = true) {
     })
     breakPlanner.on('updateToolTip', function () {
       updateTray()
+    })
+    stopSavingBreakSchedule = keepScheduleSaved({
+      breakPlanner,
+      filePath: breakScheduleFilePath(),
+      onError: (error) => log.warn(`Stretchly: could not save the break schedule: ${error.message}`)
     })
   } else {
     breakPlanner.clear()
@@ -786,8 +830,9 @@ function getBlurredBackgroundWindowOptions () {
   }
 }
 
-// startedEarly is set when a skip ahead brought this break on.
-function startMicrobreak ({ startedEarly = false } = {}) {
+// startedEarly is set when a skip ahead brought this break on; shownAgain when it shows
+// again after a pause or a restart.
+function startMicrobreak ({ startedEarly = false, shownAgain = false } = {}) {
   // don't start another break if break running
   if (microbreakWins) {
     log.warn('Stretchly: Mini break already running, not starting Mini break')
@@ -796,15 +841,13 @@ function startMicrobreak ({ startedEarly = false } = {}) {
 
   const breakDuration = settings.get('microbreakDuration')
   const strictMode = settings.get('microbreakStrictMode')
-  const postponesLimit = settings.get('microbreakPostponesLimit')
   const postponableDurationPercent = settings.get('microbreakPostponableDurationPercent')
-  const postponable = settings.get('microbreakPostpone') &&
-    breakPlanner.postponesNumber < postponesLimit && postponesLimit > 0
+  const postponable = breakPlanner.canPostponeCurrentBreak
   const showBreaksAsRegularWindows = settings.get('showBreaksAsRegularWindows')
 
   const modalPath = 'file://' + join(__dirname, '/microbreak.html')
   microbreakWins = []
-  breakLog.noteBreakShown({ breakType: 'mini', startedEarly })
+  breakLog.noteBreakShown({ breakType: 'mini', startedEarly, shownAgain })
 
   const idea = nextIdea || (settings.get('ideas') ? microbreakIdeas.randomElement : [''])
   nextIdea = null
@@ -959,7 +1002,7 @@ function startMicrobreak ({ startedEarly = false } = {}) {
   }
 }
 
-function startBreak ({ startedEarly = false } = {}) {
+function startBreak ({ startedEarly = false, shownAgain = false } = {}) {
   if (breakWins) {
     log.warn('Stretchly: Long break already running, not starting Long break')
     return
@@ -970,15 +1013,13 @@ function startBreak ({ startedEarly = false } = {}) {
     log.info(`Stretchly: shortening Long break to ${Math.round(breakDuration / 1000)} s for idle time before it`)
   }
   const strictMode = settings.get('breakStrictMode')
-  const postponesLimit = settings.get('breakPostponesLimit')
   const postponableDurationPercent = settings.get('breakPostponableDurationPercent')
-  const postponable = settings.get('breakPostpone') &&
-    breakPlanner.postponesNumber < postponesLimit && postponesLimit > 0
+  const postponable = breakPlanner.canPostponeCurrentBreak
   const showBreaksAsRegularWindows = settings.get('showBreaksAsRegularWindows')
 
   const modalPath = 'file://' + join(__dirname, '/break.html')
   breakWins = []
-  breakLog.noteBreakShown({ breakType: 'long', startedEarly })
+  breakLog.noteBreakShown({ breakType: 'long', startedEarly, shownAgain })
 
   const { headline, dayLines, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
   // The window draws the day's lines where a text given on the command line would go.
