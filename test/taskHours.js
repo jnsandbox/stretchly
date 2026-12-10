@@ -1398,6 +1398,20 @@ describe('the tasks of a day', () => {
     expect(module.dayResult({ date: '2026-10-18' }).earlierDescriptions).toEqual(['Tooling', 'Review', 'Planning'])
     expect(descriptions(module.dayResult())).toEqual(['Today only'])
   })
+
+  it('suggests only the 15 most recently used descriptions of earlier days', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    for (let dayOfMonth = 1; dayOfMonth <= 17; dayOfMonth++) {
+      module.addTask({ date: `2026-10-${String(dayOfMonth).padStart(2, '0')}`, description: `Task ${dayOfMonth}` })
+    }
+    module.addTask({ date: '2026-10-18', description: 'Task 3' })
+
+    expect(module.dayResult().earlierDescriptions).toEqual([
+      'Task 3', 'Task 17', 'Task 16', 'Task 15', 'Task 14', 'Task 13', 'Task 12', 'Task 11',
+      'Task 10', 'Task 9', 'Task 8', 'Task 7', 'Task 6', 'Task 5', 'Task 4'
+    ])
+  })
 })
 
 describe('converting a task-hours file with one list of tasks for the whole file', () => {
