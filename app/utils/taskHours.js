@@ -13,6 +13,7 @@ export const notWork = 'not-work'
 
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
+const minutesPerHour = 60
 const quarterHourMinutes = 15
 const quarterHourSeconds = quarterHourMinutes * 60
 const quartersPerHour = 4
@@ -605,16 +606,30 @@ export default class TaskHours {
 // comma is decimal hours, as in the booked hours fields, never hours and minutes.
 function parsedMinutes (typed) {
   const text = typed.trim().toLowerCase()
-  const minutesOnly = /^(\d+)m?$/.exec(text)
-  if (minutesOnly) return Number(minutesOnly[1])
+  const bareMinutes = /^(\d+)$/.exec(text)
+  if (bareMinutes) return Number(bareMinutes[1])
   const decimalHours = /^(\d*[.,]\d+)h?$/.exec(text)
-  if (decimalHours) return Math.round(Number(decimalHours[1].replace(',', '.')) * 60)
-  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text) || /^(\d+):(\d{2})$/.exec(text)
-  const minutes = Number(hoursAndMinutes?.[2] ?? 0)
-  if (!hoursAndMinutes || minutes > 59) {
+  if (decimalHours) return Math.round(Number(decimalHours[1].replace(',', '.')) * minutesPerHour)
+  const clock = /^(\d+):(\d{2})$/.exec(text)
+  const minutes = clock ? totalMinutes(clock[1], clock[2]) : minutesWithUnits(text)
+  if (minutes === null) {
     throw new Error(`"${typed}" is not an amount of time; type it like 1h, 1.25h, 45, 1:15 or 1h30.`)
   }
-  return Number(hoursAndMinutes[1]) * 60 + minutes
+  return minutes
+}
+
+// Minutes in text with units: minutes like `90m`, or hours with minutes like `1h30`,
+// `1h 30m` or `1h`. Null for anything else, so each field refuses it in its own words.
+function minutesWithUnits (text) {
+  const minutesOnly = /^(\d+)m$/.exec(text)
+  if (minutesOnly) return Number(minutesOnly[1])
+  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text)
+  return hoursAndMinutes ? totalMinutes(hoursAndMinutes[1], hoursAndMinutes[2] ?? '0') : null
+}
+
+// Null when the minutes are past 59, as `1h75` is not hours and minutes.
+function totalMinutes (hours, minutes) {
+  return Number(minutes) > 59 ? null : Number(hours) * minutesPerHour + Number(minutes)
 }
 
 function typedTimeOfDay (typed) {
@@ -643,13 +658,9 @@ function typedQuarters (typed) {
   if (text === '') return null
   const bareHours = /^(\d*[.,]?\d+|\d+[.,])(?:\s*h)?$/.exec(text)
   if (bareHours) return Math.round(Number(bareHours[1].replace(',', '.')) * quartersPerHour)
-  const minutesOnly = /^(\d+)m$/.exec(text)
-  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text)
-  if (minutesOnly) return Math.round(Number(minutesOnly[1]) / quarterHourMinutes)
-  if (hoursAndMinutes && Number(hoursAndMinutes[2] ?? 0) <= 59) {
-    return Math.round((Number(hoursAndMinutes[1]) * 60 + Number(hoursAndMinutes[2] ?? 0)) / quarterHourMinutes)
-  }
-  throw new Error(`"${typed}" is not a time; type it like 1h30, 45m or 1.5.`)
+  const minutes = minutesWithUnits(text)
+  if (minutes === null) throw new Error(`"${typed}" is not a time; type it like 1h30, 45m or 1.5.`)
+  return Math.round(minutes / quarterHourMinutes)
 }
 
 // Clockify's English Detailed report columns, in its order, so its importers take the file.

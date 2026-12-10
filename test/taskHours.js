@@ -815,6 +815,8 @@ describe('the task-hours day total and booked hours', () => {
     expect(handSetAfterTyping('0.5')).toBe(0.5)
     expect(handSetAfterTyping('1,5')).toBe(1.5)
     expect(handSetAfterTyping('2')).toBe(2)
+    expect(handSetAfterTyping('90m')).toBe(1.5)
+    expect(handSetAfterTyping('1.5h')).toBe(1.5)
     // The form the field shows a stored value in.
     expect(handSetAfterTyping('1.25 h')).toBe(1.25)
   })
