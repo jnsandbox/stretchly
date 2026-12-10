@@ -4,15 +4,13 @@ import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, extensionQuestion, firstInputClock, focusStretches,
   jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart,
-  stretchlyAppIds, tabPart, usageEntryNames, vsCodeAppIds, vsCodeTab
+  shortestListedSeconds, tabPart, usageEntryNames, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
 // The choice that takes an entry's time off the working day.
 export const notWork = 'not-work'
 
-const listedChatSeconds = 60
-const listedEntryUnderOtherSeconds = 60
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
 const quarterHourSeconds = 15 * 60
@@ -417,14 +415,14 @@ export default class TaskHours {
       const entry = { name, seconds, duration: durationText(seconds), task: entryAssignment.task }
       if (children) {
         entry.children = children
-          .filter(child => child.seconds >= listedEntryUnderOtherSeconds)
+          .filter(child => child.seconds >= shortestListedSeconds)
           .map(child => ({ ...child, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
         // What an entry under Other without a task of its own follows.
         if (entry.children.length > 0) entry.childrenFollow = 'Other'
         return entry
       }
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
-        .filter(chat => chat.seconds >= listedChatSeconds)
+        .filter(chat => chat.seconds >= shortestListedSeconds)
         .sort((first, second) => second.seconds - first.seconds)
       if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
       if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
@@ -504,7 +502,7 @@ export default class TaskHours {
     }
     stretches.forEach((stretch, index) => {
       // Stretchly's own windows are no entry, so their time is on no task either.
-      if (stretchlyAppIds.has(stretch.appId)) return
+      if (entryNames[index] === null) return
       const task = taskOfStretch(stretch, entryNames[index], chatTitles[index], entryByName)
       const { from, until } = stretchInterval(stretch)
       for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
