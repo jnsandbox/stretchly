@@ -70,8 +70,8 @@ describe('the task-hours day result', () => {
       event('09:00:00', 'lock')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Active learning analysis')
-    const tooling = module.createTask('Tooling')
+    const analysis = module.addTask({ description: 'Active learning analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: tooling.id })
     module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
@@ -100,8 +100,8 @@ describe('the task-hours day result', () => {
       event('09:00:00', 'lock')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Active learning analysis')
-    const tooling = module.createTask('Tooling')
+    const analysis = module.addTask({ description: 'Active learning analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: tooling.id })
     module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
@@ -132,8 +132,8 @@ describe('the task-hours day result', () => {
       event('08:20:00', 'lock')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Active learning analysis')
-    const tooling = module.createTask('Tooling')
+    const analysis = module.addTask({ description: 'Active learning analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
 
     await logWithChat(cutOffTitle)
@@ -160,8 +160,8 @@ describe('the task-hours day result', () => {
       event('09:10:00', 'lock')
     ])
     const module = taskHours()
-    const meetings = module.createTask('Meetings')
-    const design = module.createTask('Design')
+    const meetings = module.addTask({ description: 'Meetings' })
+    const design = module.addTask({ description: 'Design' })
     const { date } = module.dayResult()
     module.assign({ date, entry: 'Brave · Jitsi', task: meetings.id })
     module.assign({ date, entry: 'Brave · Jitsi', part: 'Brainstorm', task: design.id })
@@ -180,38 +180,6 @@ describe('the task-hours day result', () => {
     expect(result.notWorkSeconds).toBe(1080)
   })
 
-  it('takes a task marked done out of the open tasks and keeps its assignments', async () => {
-    await writeFocusLog([
-      focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
-      event('08:30:00', 'lock')
-    ])
-    const module = taskHours()
-    const finished = module.createTask('Finished task')
-    module.createTask('Unused finished task')
-    const open = module.createTask('Open task')
-    const { date } = module.dayResult()
-    module.assign({ date, entry: workspaceEntry, task: finished.id })
-    module.markTaskDone(finished.id)
-    module.markTaskDone(finished.id + 1)
-
-    const result = module.dayResult()
-    expect(entryNamed(result, workspaceEntry).task).toBe(finished.id)
-    expect(result.tasks).toMatchObject([
-      { id: finished.id, description: 'Finished task', done: true, seconds: 1800, duration: '30m' },
-      { id: open.id, description: 'Open task', done: false, seconds: 0, duration: '0m' }
-    ])
-  })
-
-  it('reopens a done task, keeping its ID, when its description is typed again', async () => {
-    await writeFocusLog([event('08:00:00', 'lock')])
-    const module = taskHours()
-    const finished = module.createTask('Finished task')
-    module.markTaskDone(finished.id)
-
-    expect(module.createTask('  Finished task ')).toMatchObject({ id: finished.id, description: 'Finished task', done: false })
-    expect(module.dayResult().tasks).toMatchObject([{ id: finished.id, description: 'Finished task', done: false }])
-  })
-
   it('reads back the same tasks and choices from the file, written whole through a temporary file', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
@@ -219,12 +187,11 @@ describe('the task-hours day result', () => {
       event('08:30:00', 'lock')
     ])
     const writer = taskHours()
-    const analysis = writer.createTask('Active learning analysis')
-    const tooling = writer.createTask('Tooling')
+    const analysis = writer.addTask({ description: 'Active learning analysis' })
+    const tooling = writer.addTask({ description: 'Tooling' })
     const { date } = writer.dayResult()
     writer.assign({ date, entry: workspaceEntry, task: tooling.id })
     writer.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
-    writer.markTaskDone(tooling.id)
 
     expect(taskHours().dayResult()).toEqual(writer.dayResult())
     expect(taskHours().dayResult().tasks.map(task => task.description)).toEqual(['Active learning analysis', 'Tooling'])
@@ -237,8 +204,8 @@ describe('the task-hours day result', () => {
       event('08:30:00', 'lock')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Active learning analysis')
-    const tooling = module.createTask('Tooling')
+    const analysis = module.addTask({ description: 'Active learning analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: tooling.id })
     module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
@@ -345,7 +312,7 @@ describe('the task-hours day result', () => {
       event('09:20:00', 'lock')
     ])
     const module = taskHours()
-    const tooling = module.createTask('Tooling')
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: tooling.id })
 
@@ -366,7 +333,7 @@ describe('the task-hours day total and booked hours', () => {
       event('11:00:00', 'lock')
     ])
     const module = taskHours()
-    const tooling = module.createTask('Tooling')
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: tooling.id })
 
@@ -397,9 +364,9 @@ describe('the task-hours day total and booked hours', () => {
       focus('10:00:00', 4, 'org.gnome.Nautilus.desktop', 'Files')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Analysis')
-    const tooling = module.createTask('Tooling')
-    const reading = module.createTask('Reading')
+    const analysis = module.addTask({ description: 'Analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
+    const reading = module.addTask({ description: 'Reading' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: analysis.id })
     module.assign({ date, entry: 'Terminal', task: tooling.id })
@@ -424,7 +391,7 @@ describe('the task-hours day total and booked hours', () => {
     const module = taskHours()
     const { date } = module.dayResult()
     for (const [entry, description] of [[workspaceEntry, 'Analysis'], ['Terminal', 'Tooling'], ['firefox', 'Reading']]) {
-      module.assign({ date, entry, task: module.createTask(description).id })
+      module.assign({ date, entry, task: module.addTask({ description }).id })
     }
     module.setStart({ date, start: '08:00' })
     module.setEnd({ date, end: '15:55' })
@@ -462,7 +429,7 @@ describe('the task-hours day total and booked hours', () => {
     ])
     const module = taskHours()
     const { date } = module.dayResult()
-    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, task: module.addTask({ description: 'Tooling' }).id })
     module.setStart({ date, start: '08:00' })
     module.setEnd({ date, end: '17:00' })
 
@@ -506,7 +473,7 @@ describe('the task-hours day total and booked hours', () => {
     ])
     const module = taskHours()
     const { date } = module.dayResult()
-    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, task: module.addTask({ description: 'Tooling' }).id })
     module.assign({ date, entry: workspaceEntry, chat: personalChat, task: notWork })
     module.assign({ date, entry: 'steam', task: notWork })
     module.setStart({ date, start: '08:00' })
@@ -534,7 +501,7 @@ describe('the task-hours day total and booked hours', () => {
     ])
     const module = taskHours()
     const { date } = module.dayResult()
-    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, task: module.addTask({ description: 'Tooling' }).id })
     module.assign({ date, entry: 'steam', task: notWork })
     module.setStart({ date, start: '08:00' })
     module.setEnd({ date, end: '17:00' })
@@ -594,9 +561,9 @@ describe('the task-hours day total and booked hours', () => {
       focus('12:00:00', 3, 'firefox.desktop', 'Docs')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Analysis')
-    const tooling = module.createTask('Tooling')
-    const reading = module.createTask('Reading')
+    const analysis = module.addTask({ description: 'Analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
+    const reading = module.addTask({ description: 'Reading' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: analysis.id })
     module.assign({ date, entry: 'Terminal', task: tooling.id })
@@ -620,8 +587,8 @@ describe('the task-hours day total and booked hours', () => {
       focus('11:00:00', 2, 'org.gnome.Terminal.desktop', 'bash')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Analysis')
-    const tooling = module.createTask('Tooling')
+    const analysis = module.addTask({ description: 'Analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: analysis.id })
     module.assign({ date, entry: 'Terminal', task: tooling.id })
@@ -644,9 +611,9 @@ describe('the task-hours day total and booked hours', () => {
       focus('12:00:00', 3, 'firefox.desktop', 'Docs')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Analysis')
-    const tooling = module.createTask('Tooling')
-    const reading = module.createTask('Reading')
+    const analysis = module.addTask({ description: 'Analysis' })
+    const tooling = module.addTask({ description: 'Tooling' })
+    const reading = module.addTask({ description: 'Reading' })
     const { date } = module.dayResult()
     module.assign({ date, entry: workspaceEntry, task: analysis.id })
     module.assign({ date, entry: 'Terminal', task: tooling.id })
@@ -664,7 +631,7 @@ describe('the task-hours day total and booked hours', () => {
   it('refuses booked hours that are not a number and keeps the ones stored', async () => {
     await writeFocusLog([])
     const module = taskHours()
-    const tooling = module.createTask('Tooling')
+    const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.setBookedHours({ date, task: tooling.id, hours: '2' })
     expect(() => module.setBookedHours({ date, task: tooling.id, hours: 'two' })).toThrow('not a number of hours')
@@ -680,7 +647,7 @@ describe('the task-hours day total and booked hours', () => {
     ])
     const module = taskHours()
     const { date } = module.dayResult()
-    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, task: module.addTask({ description: 'Tooling' }).id })
     module.setStart({ date, start: '08:00' })
     module.setEnd({ date, end: '12:00' })
     const unbooked = module.dayResult()
@@ -709,9 +676,9 @@ describe('the task-hours calls', () => {
 
   function assignMeetingsAndTooling (module) {
     const { date } = module.dayResult()
-    const meetings = module.createTask('Meetings')
+    const meetings = module.addTask({ description: 'Meetings' })
     module.assign({ date, entry: jitsiEntry, task: meetings.id })
-    module.assign({ date, entry: workspaceEntry, task: module.createTask('Tooling').id })
+    module.assign({ date, entry: workspaceEntry, task: module.addTask({ description: 'Tooling' }).id })
     return { date, meetings }
   }
 
@@ -766,7 +733,7 @@ describe('the task-hours calls', () => {
     ])
     const module = taskHoursWithFocusOnly([])
     const { date } = assignMeetingsAndTooling(module)
-    const design = module.createTask('Design')
+    const design = module.addTask({ description: 'Design' })
     module.assign({ date, entry: jitsiEntry, part: 'brainstorm', task: design.id })
 
     expect(module.dayResult().calls).toMatchObject([{ name: 'Brainstorm', task: design.id }])
@@ -810,7 +777,7 @@ describe('the task-hours calls', () => {
     ])
     const module = taskHoursWithFocusOnly([])
     const { date } = assignMeetingsAndTooling(module)
-    module.assign({ date, entry: jitsiEntry, part: 'Ai', task: module.createTask('Design').id })
+    module.assign({ date, entry: jitsiEntry, part: 'Ai', task: module.addTask({ description: 'Design' }).id })
 
     const result = module.dayResult()
     expect(result.calls).toMatchObject([
@@ -883,8 +850,8 @@ describe('the task-hours result for an earlier day', () => {
       focus('08:00:00', 3, 'firefox.desktop', 'Docs')
     ])
     const module = taskHours()
-    const analysis = module.createTask('Analysis')
-    const tooling = module.createTask('Tooling')
+    const analysis = module.addTask({ date: earlierDate, description: 'Analysis' })
+    const tooling = module.addTask({ date: earlierDate, description: 'Tooling' })
     module.assign({ date: earlierDate, entry: workspaceEntry, task: analysis.id })
     module.assign({ date: earlierDate, entry: 'Terminal', task: tooling.id })
     module.setStart({ date: earlierDate, start: '08:00' })
@@ -905,7 +872,7 @@ describe('the task-hours result for an earlier day', () => {
       onDate('2026-10-19', focus('08:00:00', 2, 'firefox.desktop', 'Docs'))
     ])
     const module = taskHours()
-    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.addTask({ date: earlierDate, description: 'Tooling' }).id })
 
     expect(focusSecondsPerTask(module.dayResult({ date: earlierDate }))).toEqual({ Tooling: 7200 })
   })
@@ -931,7 +898,7 @@ describe('the task-hours result for an earlier day', () => {
       focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')
     ])
     const module = taskHours()
-    module.assign({ date: earlierDate, entry: 'Terminal', task: module.createTask('Tooling').id })
+    module.assign({ date: earlierDate, entry: 'Terminal', task: module.addTask({ date: earlierDate, description: 'Tooling' }).id })
     module.setStart({ date: earlierDate, start: '08:00' })
 
     const result = module.dayResult({ date: earlierDate })
@@ -962,96 +929,173 @@ describe('the task-hours result for an earlier day', () => {
   })
 })
 
-describe('the days a task is listed on', () => {
+describe('the tasks of a day', () => {
   function descriptions (result) {
     return result.tasks.map(task => task.description)
   }
 
-  it('lists a task from the day it was created on, not on the days before', async () => {
+  it('lists a task added on one day on that day only, in the order added, with or without focus', async () => {
     await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
     const module = taskHours()
-    module.createTask('Tooling')
+    module.addTask({ date: '2026-10-19', description: 'Review' })
+    module.addTask({ date: '2026-10-19', description: 'Tooling' })
 
-    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual([])
-    expect(descriptions(module.dayResult())).toEqual(['Tooling'])
-    vi.setSystemTime(new Date('2026-10-21T12:00:00.000+02:00'))
-    expect(descriptions(module.dayResult())).toEqual(['Tooling'])
+    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual([])
+    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual(['Review', 'Tooling'])
+    expect(descriptions(module.dayResult())).toEqual([])
   })
 
-  it('lists a task created while viewing a past day from that day on', async () => {
+  it('returns the day\'s own task for a description the day already has, and a separate task for it on another day', async () => {
     await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
     const module = taskHours()
-    module.createTask('November hours', '2026-10-18')
+    const yesterdays = module.addTask({ date: '2026-10-19', description: 'Review' })
+    const todays = module.addTask({ description: 'Review' })
 
-    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual([])
-    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['November hours'])
-    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual(['November hours'])
-    // The first day is what hovering a task shows, so a forgotten task can be traced back.
-    expect(module.dayResult({ date: '2026-10-19' }).tasks[0].firstDate).toBe('2026-10-18')
+    expect(todays.id).not.toBe(yesterdays.id)
+    expect(module.addTask({ description: '  Review ' })).toEqual(todays)
+    expect(module.dayResult().tasks).toMatchObject([{ id: todays.id, description: 'Review' }])
   })
 
-  it('moves a task\'s first day back when its description is typed on an earlier day, open or done', async () => {
+  it('renames a task on its own day only, keeping its assignments', async () => {
     await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
     const module = taskHours()
-    const open = module.createTask('Open task')
-    const finished = module.createTask('Finished task')
-    module.markTaskDone(finished.id)
+    module.addTask({ date: '2026-10-19', description: 'Review' })
+    const todays = module.addTask({ description: 'Review' })
+    module.assign({ date: '2026-10-20', entry: 'Terminal', task: todays.id })
 
-    expect(module.createTask('Open task', '2026-10-18').id).toBe(open.id)
-    expect(module.createTask('Finished task', '2026-10-17').id).toBe(finished.id)
-    // Typing it on a later day leaves the earlier first day.
-    module.createTask('Open task', '2026-10-19')
+    module.renameTask({ date: '2026-10-20', task: todays.id, description: ' Code review ' })
 
-    expect(descriptions(module.dayResult({ date: '2026-10-16' }))).toEqual([])
-    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual(['Finished task'])
-    expect(descriptions(module.dayResult({ date: '2026-10-18' }))).toEqual(['Open task', 'Finished task'])
+    expect(descriptions(module.dayResult())).toEqual(['Code review'])
+    expect(entryNamed(module.dayResult(), 'Terminal').task).toBe(todays.id)
+    expect(descriptions(module.dayResult({ date: '2026-10-19' }))).toEqual(['Review'])
   })
 
-  it('keeps a task on an earlier day it has time, an assignment or hand-set hours on', async () => {
+  it('refuses a rename to a description another task of the day has, saying the task already exists', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.addTask({ description: 'Review' })
+    const tooling = module.addTask({ description: 'Tooling' })
+
+    expect(() => module.renameTask({ date: '2026-10-20', task: tooling.id, description: 'Review' })).toThrow('A task "Review" already exists on 2026-10-20.')
+    expect(descriptions(module.dayResult())).toEqual(['Review', 'Tooling'])
+    // Renaming a task to its own description changes nothing.
+    module.renameTask({ date: '2026-10-20', task: tooling.id, description: 'Tooling' })
+  })
+
+  it('removes a task with its assignments that day, on entries, chats and site parts, and its hand-set hours, leaving other days alone', async () => {
     await writeFocusLog([
-      onDate('2026-10-17', focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
-      onDate('2026-10-17', event('09:00:00', 'lock')),
-      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+      onDate('2026-10-19', focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', event('09:00:00', 'lock')),
+      event('08:00:00', 'unlock'),
+      focus('08:00:00', 4, 'code.desktop', `${workspaceTitle} - Active learning sampl…`),
+      focus('08:30:00', 2, 'brave-browser.desktop', 'Brainstorm | Jitsi Meet - Brave'),
+      focus('08:50:00', 3, 'org.gnome.Terminal.desktop', 'bash'),
+      event('09:00:00', 'lock')
     ])
     const module = taskHours()
-    const withTime = module.createTask('With time')
-    const assignedOnly = module.createTask('Assigned only')
-    const handSet = module.createTask('Hand-set')
-    module.assign({ date: '2026-10-17', entry: 'Terminal', task: withTime.id })
-    module.assign({ date: '2026-10-16', entry: 'Gone from the log', task: assignedOnly.id })
-    module.setBookedHours({ date: '2026-10-15', task: handSet.id, hours: '1' })
+    const yesterdays = module.addTask({ date: '2026-10-19', description: 'Mistake' })
+    module.assign({ date: '2026-10-19', entry: 'Terminal', task: yesterdays.id })
+    const mistake = module.addTask({ description: 'Mistake' })
+    const tooling = module.addTask({ description: 'Tooling' })
+    const date = '2026-10-20'
+    module.assign({ date, entry: workspaceEntry, task: mistake.id })
+    module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: mistake.id })
+    module.assign({ date, entry: 'Brave · Jitsi', part: 'Brainstorm', task: mistake.id })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    module.setBookedHours({ date, task: mistake.id, hours: '1' })
 
-    expect(descriptions(module.dayResult({ date: '2026-10-17' }))).toEqual(['With time'])
-    expect(descriptions(module.dayResult({ date: '2026-10-16' }))).toEqual(['Assigned only'])
-    expect(descriptions(module.dayResult({ date: '2026-10-15' }))).toEqual(['Hand-set'])
+    module.removeTask({ date, task: mistake.id })
+
+    const result = module.dayResult()
+    expect(result.tasks).toMatchObject([{ id: tooling.id, description: 'Tooling', handSetHours: null }])
+    expect(entryNamed(result, workspaceEntry)).toMatchObject({ task: null, chats: [{ name: 'Active learning sampl…', task: null }] })
+    expect(entryNamed(result, 'Brave · Jitsi')).toMatchObject({ task: null, parts: [{ name: 'Brainstorm', task: null }] })
+    expect(entryNamed(result, 'Terminal').task).toBe(tooling.id)
+    expect(result.calls).toMatchObject([{ name: 'Brainstorm', task: null }])
+    const yesterday = module.dayResult({ date: '2026-10-19' })
+    expect(descriptions(yesterday)).toEqual(['Mistake'])
+    expect(entryNamed(yesterday, 'Terminal').task).toBe(yesterdays.id)
   })
 
-  it('gives a stored task without a first day its earliest day with an assignment or hand-set hours, else today, and keeps it', async () => {
+  it('refuses to assign an entry, or to hand-set hours, to a task of another day', async () => {
     await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
-    await writeFile(taskHoursPath, JSON.stringify({
-      tasks: [
-        { id: 1, description: 'Chat task', done: false },
-        { id: 2, description: 'Hand-set task', done: false },
-        { id: 3, description: 'New today', done: false },
-        { id: 4, description: 'Done task', done: true }
-      ],
-      days: {
-        '2026-10-16': { assignments: { Terminal: { task: null, chats: { 'Some chat': 1 }, parts: {} } } },
-        '2026-10-17': { handSetQuartersPerTask: { 2: 4 }, assignments: { Terminal: { task: 1, chats: {}, parts: {} } } },
-        '2026-10-18': { assignments: { 'Brave · GitLab': { task: null, chats: {}, parts: { 'perception / tooling': 4 } } } }
-      }
-    }))
+    const module = taskHours()
+    const yesterdays = module.addTask({ date: '2026-10-19', description: 'Review' })
 
-    expect(descriptions(taskHours().dayResult({ date: '2026-10-15' }))).toEqual([])
-    expect(descriptions(taskHours().dayResult({ date: '2026-10-16' }))).toEqual(['Chat task'])
-    expect(descriptions(taskHours().dayResult({ date: '2026-10-19' }))).toEqual(['Chat task', 'Hand-set task'])
-    expect(descriptions(taskHours().dayResult())).toEqual(['Chat task', 'Hand-set task', 'New today'])
-    // The first days given are stored, so a task made today does not move on with the days.
-    vi.setSystemTime(new Date('2026-10-22T12:00:00.000+02:00'))
-    expect(descriptions(taskHours().dayResult({ date: '2026-10-19' }))).toEqual(['Chat task', 'Hand-set task'])
-    expect(descriptions(taskHours().dayResult({ date: '2026-10-21' }))).toEqual(['Chat task', 'Hand-set task', 'New today'])
-    // The done task is listed on the day it holds a part's assignment.
-    expect(descriptions(taskHours().dayResult({ date: '2026-10-18' }))).toEqual(['Chat task', 'Hand-set task', 'Done task'])
+    expect(() => module.assign({ date: '2026-10-20', entry: 'Terminal', task: yesterdays.id })).toThrow(`No task with ID ${yesterdays.id} on 2026-10-20.`)
+    expect(() => module.setBookedHours({ date: '2026-10-20', task: yesterdays.id, hours: '1' })).toThrow(`No task with ID ${yesterdays.id} on 2026-10-20.`)
+    expect(entryNamed(module.dayResult(), 'Terminal').task).toBe(null)
+  })
+})
+
+describe('converting a task-hours file with one list of tasks for the whole file', () => {
+  const oldFile = JSON.stringify({
+    tasks: [
+      { id: 1, description: 'Analysis', done: true, firstDate: '2026-10-16' },
+      { id: 2, description: 'Hand-set', done: false, firstDate: '2026-10-16' },
+      { id: 3, description: 'Tooling', done: false, firstDate: '2026-10-17' },
+      { id: 4, description: 'Never used', done: false, firstDate: '2026-10-16' },
+      { id: 5, description: 'Part only', done: true, firstDate: '2026-10-18' }
+    ],
+    days: {
+      '2026-10-19': {
+        start: '08:00',
+        end: '10:00',
+        handSetQuartersPerTask: { 2: 2 },
+        assignments: {
+          Terminal: { task: 1, chats: {}, parts: {} },
+          [workspaceEntry]: { task: null, chats: { 'Active learning sampl': 3 }, parts: {} }
+        }
+      },
+      '2026-10-18': { assignments: { 'Brave · GitLab': { task: null, chats: {}, parts: { 'perception / tooling': 5 } } } }
+    }
+  }, null, 2)
+  const backupFolder = () => join(dataFolder, 'backups')
+  const copyPath = () => join(backupFolder(), 'task-hours-before-per-day-tasks.json')
+
+  function convertingTaskHours () {
+    return new TaskHours({ filePath: taskHoursPath, focusLogPath, backupFolder: backupFolder() })
+  }
+
+  beforeEach(async () => {
+    await writeFocusLog([
+      onDate('2026-10-19', focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')),
+      onDate('2026-10-19', focus('09:00:00', 2, 'code.desktop', `${workspaceTitle} - Active learning sampl…`)),
+      onDate('2026-10-19', event('10:00:00', 'lock'))
+    ])
+    await writeFile(taskHoursPath, oldFile)
+  })
+
+  it('gives each day the tasks it assigned or hand-set, with their IDs and descriptions, and books the same hours', async () => {
+    const module = convertingTaskHours()
+
+    const converted = module.dayResult({ date: '2026-10-19' })
+    expect(converted.tasks).toMatchObject([
+      { id: 1, description: 'Analysis', bookedHours: 0.75 },
+      { id: 2, description: 'Hand-set', bookedHours: 0.5, handSetHours: 0.5 },
+      { id: 3, description: 'Tooling', bookedHours: 0.75 }
+    ])
+    expect(module.dayResult({ date: '2026-10-18' }).tasks).toMatchObject([{ id: 5, description: 'Part only' }])
+    expect(module.dayResult({ date: '2026-10-17' }).tasks).toEqual([])
+    // A task added later takes an ID no converted task has.
+    expect(module.addTask({ description: 'New' }).id).toBe(6)
+  })
+
+  it('copies the old file to the backup folder before converting, and keeps an existing copy', async () => {
+    convertingTaskHours().dayResult()
+    expect(await readFile(copyPath(), 'utf8')).toBe(oldFile)
+    expect(JSON.parse(await readFile(taskHoursPath, 'utf8'))).not.toHaveProperty('tasks')
+
+    await writeFile(taskHoursPath, oldFile.replace('Analysis', 'Analysis again'))
+    expect(convertingTaskHours().dayResult({ date: '2026-10-19' }).tasks[0].description).toBe('Analysis again')
+    expect(await readFile(copyPath(), 'utf8')).toBe(oldFile)
+  })
+
+  it('leaves the old file as it is when the copy cannot be written', async () => {
+    // A file where the backup folder should be, so the copy fails.
+    await writeFile(backupFolder(), '')
+    expect(() => convertingTaskHours().dayResult()).toThrow('Could not copy')
+    expect(await readFile(taskHoursPath, 'utf8')).toBe(oldFile)
   })
 })
 
@@ -1089,25 +1133,25 @@ describe('the daily backup of the task-hours file', () => {
   }
 
   it('copies the file as it was before the first write of a day', async () => {
-    const before = JSON.stringify({ tasks: [{ id: 1, description: 'Earlier task', done: false, firstDate: '2026-10-19' }], days: {} })
+    const before = JSON.stringify({ lastTaskId: 1, days: { '2026-10-19': { tasks: [{ id: 1, description: 'Earlier task' }] } } })
     await writeFile(taskHoursPath, before)
-    backedUpTaskHours().createTask('Report')
+    backedUpTaskHours().addTask({ description: 'Report' })
     expect(await readFile(join(dataFolder, 'backups', 'task-hours-2026-10-20.json'), 'utf8')).toBe(before)
   })
 
   it('keeps the day\'s first copy when the file is written again that day', async () => {
-    const before = JSON.stringify({ tasks: [], days: {} })
+    const before = JSON.stringify({ lastTaskId: 0, days: {} })
     await writeFile(taskHoursPath, before)
     const module = backedUpTaskHours()
-    module.createTask('Report')
-    module.createTask('Review')
+    module.addTask({ description: 'Report' })
+    module.addTask({ description: 'Review' })
     expect(await readFile(join(dataFolder, 'backups', 'task-hours-2026-10-20.json'), 'utf8')).toBe(before)
   })
 
   it('makes no copy before the file exists, and still writes it', async () => {
-    backedUpTaskHours().createTask('Report')
+    backedUpTaskHours().addTask({ description: 'Report' })
     expect(await readdir(dataFolder)).not.toContain('backups')
-    expect(JSON.parse(await readFile(taskHoursPath, 'utf8')).tasks.map(task => task.description)).toEqual(['Report'])
+    expect(JSON.parse(await readFile(taskHoursPath, 'utf8')).days['2026-10-20'].tasks.map(task => task.description)).toEqual(['Report'])
   })
 })
 
@@ -1124,12 +1168,12 @@ describe('the export for the hours tracker', () => {
       onDate('2026-10-19', event('10:30:00', 'lock'))
     ])
     const module = taskHours()
-    const tooling = module.createTask('Tooling "v2"', '2026-10-16')
-    const review = module.createTask('Review', '2026-10-16')
-    module.createTask('Nothing booked', '2026-10-16')
+    const tooling = module.addTask({ date: '2026-10-16', description: 'Tooling "v2"' })
+    const review = module.addTask({ date: '2026-10-16', description: 'Review' })
+    module.addTask({ date: '2026-10-16', description: 'Nothing booked' })
     module.assign({ date: '2026-10-16', entry: workspaceEntry, task: tooling.id })
     module.assign({ date: '2026-10-16', entry: 'Terminal', task: review.id })
-    module.assign({ date: '2026-10-19', entry: 'Terminal', task: review.id })
+    module.assign({ date: '2026-10-19', entry: 'Terminal', task: module.addTask({ date: '2026-10-19', description: 'Review' }).id })
     for (const [date, start, end] of [['2026-10-16', '08:00', '11:00'], ['2026-10-19', '09:00', '10:30']]) {
       module.setStart({ date, start })
       module.setEnd({ date, end })
@@ -1150,7 +1194,7 @@ describe('the export for the hours tracker', () => {
       onDate('2026-10-19', event('10:30:00', 'lock'))
     ])
     const module = taskHours()
-    module.assign({ date: '2026-10-19', entry: 'Terminal', task: module.createTask('Review', '2026-10-19').id })
+    module.assign({ date: '2026-10-19', entry: 'Terminal', task: module.addTask({ date: '2026-10-19', description: 'Review' }).id })
 
     const exported = module.hoursExport({ from: '2026-10-18', until: '2026-10-31', user: '', email: '' })
 

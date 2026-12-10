@@ -147,21 +147,32 @@ export default class TaskHours {
 
   // Read on every request, so a second window or a hand edit is never overwritten with stale data.
   #read () {
-    if (!existsSync(this.filePath)) return { tasks: [], days: {} }
+    if (!existsSync(this.filePath)) return { lastTaskId: 0, days: {} }
     const stored = JSON.parse(readFileSync(this.filePath, 'utf8'))
-    // Tasks stored before tasks had a first day get one once, written back so a task given
-    // today does not move on with the days.
-    const withoutFirstDate = stored.tasks.filter(task => !task.firstDate)
-    if (withoutFirstDate.length > 0) {
-      const today = dateKey(Date.now())
-      const chosenDates = Object.keys(stored.days).sort()
-        .map(date => ({ date, chosen: taskIdsChosenOn(stored.days[date]) }))
-      for (const task of withoutFirstDate) {
-        task.firstDate = chosenDates.find(({ chosen }) => chosen.has(task.id))?.date ?? today
-      }
-      this.#write(stored)
+    if (!Array.isArray(stored.tasks)) return stored
+    this.#copyBeforePerDayTasks()
+    const converted = withTasksPerDay(stored)
+    this.#write(converted)
+    return converted
+  }
+
+  // The way back from the conversion to tasks per day, so the first copy is the one kept. Without
+  // it the conversion does not go ahead.
+  #copyBeforePerDayTasks () {
+    if (this.backupFolder === null) return
+    const copyPath = join(this.backupFolder, 'task-hours-before-per-day-tasks.json')
+    const failed = (error) => new Error(`Could not copy ${this.filePath} to ${copyPath} before giving each day its own tasks: ${error.message}`)
+    // Kept apart from the copy, whose EEXIST means the copy is already there and the folder's does not.
+    try {
+      mkdirSync(this.backupFolder, { recursive: true })
+    } catch (error) {
+      throw failed(error)
     }
-    return stored
+    try {
+      copyFileSync(this.filePath, copyPath, constants.COPYFILE_EXCL)
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw failed(error)
+    }
   }
 
   // Written whole to a temporary file and renamed over the old one, so a crash leaves
@@ -186,32 +197,50 @@ export default class TaskHours {
     }
   }
 
-  // A task is listed from `date` on, today when null, so a task made for a past day shows there.
-  createTask (description, date = null) {
-    const trimmed = description.trim()
-    if (trimmed === '') throw new Error('A task needs a description.')
-    const firstDate = date ?? dateKey(Date.now())
+  // Adds a task to the day, today when `date` is null. A description the day already has
+  // returns that day's task.
+  addTask ({ date = null, description }) {
+    const trimmed = requiredDescription(description)
     const stored = this.#read()
-    const sameDescription = stored.tasks.filter(task => task.description === trimmed)
-    // A done task is left out of the pickers, and a task out of an earlier day's pickers, so
-    // typing it again is how it is picked there.
-    const existing = sameDescription.find(task => !task.done) || sameDescription.at(-1)
-    if (existing) {
-      if (!existing.done && existing.firstDate <= firstDate) return existing
-      existing.done = false
-      if (firstDate < existing.firstDate) existing.firstDate = firstDate
-      this.#write(stored)
-      return existing
-    }
-    const task = { id: stored.tasks.reduce((highest, task) => Math.max(highest, task.id), 0) + 1, description: trimmed, done: false, firstDate }
-    stored.tasks.push(task)
+    const day = storedDayOf(stored, date ?? dateKey(Date.now()))
+    const tasks = day.tasks || (day.tasks = [])
+    const existing = tasks.find(task => task.description === trimmed)
+    if (existing) return existing
+    // One counter for the whole file, so an ID names one task on one day.
+    stored.lastTaskId = (stored.lastTaskId ?? 0) + 1
+    const task = { id: stored.lastTaskId, description: trimmed }
+    tasks.push(task)
     this.#write(stored)
     return task
   }
 
-  markTaskDone (taskId) {
+  // Refused when another task of the day has the description, so the export never has two
+  // rows with one description on a day.
+  renameTask ({ date, task: taskId, description }) {
+    const trimmed = requiredDescription(description)
     const stored = this.#read()
-    storedTask(stored, taskId).done = true
+    const day = storedDayOf(stored, date)
+    const task = storedTask(day, taskId, date)
+    if (day.tasks.some(other => other.id !== taskId && other.description === trimmed)) {
+      throw new Error(`A task "${trimmed}" already exists on ${date}.`)
+    }
+    task.description = trimmed
+    this.#write(stored)
+  }
+
+  // Whatever the day assigned to the task goes back to no task, so nothing points at a task that is gone.
+  removeTask ({ date, task: taskId }) {
+    const stored = this.#read()
+    const day = storedDayOf(stored, date)
+    const task = storedTask(day, taskId, date)
+    day.tasks = day.tasks.filter(other => other !== task)
+    for (const assignment of Object.values(day.assignments || {})) {
+      if (assignment.task === taskId) assignment.task = null
+      for (const choices of [assignment.chats || {}, assignment.parts || {}]) {
+        for (const [name, chosen] of Object.entries(choices)) if (chosen === taskId) delete choices[name]
+      }
+    }
+    setOrClearInDay(day, 'handSetQuartersPerTask', taskId, null)
     this.#write(stored)
   }
 
@@ -220,6 +249,7 @@ export default class TaskHours {
   assign ({ date, entry, chat = null, part = null, task }) {
     const stored = this.#read()
     const day = storedDayOf(stored, date)
+    if (typeof task === 'number') storedTask(day, task, date)
     const assignments = day.assignments || (day.assignments = {})
     const entryAssignment = assignments[entry] || (assignments[entry] = emptyAssignment())
     if (chat !== null) {
@@ -296,9 +326,10 @@ export default class TaskHours {
   // quarter hours; empty text or null clears it, so the task goes back to its share.
   setBookedHours ({ date, task, hours }) {
     const stored = this.#read()
-    storedTask(stored, task)
+    const day = storedDayOf(stored, date)
+    storedTask(day, task, date)
     const quarters = typedQuarters(hours)
-    setOrClearInDay(storedDayOf(stored, date), 'handSetQuartersPerTask', task, quarters)
+    setOrClearInDay(day, 'handSetQuartersPerTask', task, quarters)
     this.#write(stored)
   }
 
@@ -429,10 +460,7 @@ export default class TaskHours {
     for (const segment of callSegments) addTime(segment.task, segment)
 
     const handSetQuartersPerTask = storedDay.handSetQuartersPerTask || {}
-    // A task is offered from its first day on; a day it already has time on keeps it whatever its state.
-    const chosenTaskIds = taskIdsChosenOn(storedDay)
-    const listedTasks = stored.tasks.filter(task =>
-      (!task.done && task.firstDate <= date) || secondsPerTask.has(task.id) || chosenTaskIds.has(task.id))
+    const listedTasks = storedDay.tasks || []
     const handSetQuarters = listedTasks.map(task => handSetQuartersPerTask[task.id] ?? null)
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
@@ -449,7 +477,8 @@ export default class TaskHours {
       // A day that books nothing books nothing to hand-set tasks either.
       const quarters = taskHandSetQuarters === null ? quartersPerTask[index] : complete ? taskHandSetQuarters : 0
       return {
-        ...task,
+        id: task.id,
+        description: task.description,
         seconds,
         duration: durationText(seconds),
         bookedHours: hoursOf(quarters),
@@ -590,9 +619,15 @@ function hoursOf (quarters) {
   return quarters / quartersPerHour
 }
 
-function storedTask (stored, taskId) {
-  const task = stored.tasks.find(candidate => candidate.id === taskId)
-  if (!task) throw new Error(`No task with ID ${taskId}.`)
+function requiredDescription (description) {
+  const trimmed = description.trim()
+  if (trimmed === '') throw new Error('A task needs a description.')
+  return trimmed
+}
+
+function storedTask (storedDay, taskId, date) {
+  const task = (storedDay.tasks || []).find(candidate => candidate.id === taskId)
+  if (!task) throw new Error(`No task with ID ${taskId} on ${date}.`)
   return task
 }
 
@@ -606,6 +641,17 @@ function setOrClear (choices, name, task) {
 
 function storedDayOf (stored, date) {
   return stored.days[date] || (stored.days[date] = {})
+}
+
+// Gives each day of a file with one list of tasks the tasks it assigns or hand-sets, keeping
+// their IDs, so assignments and hand-set hours, and so the booked hours, stay as they were.
+function withTasksPerDay ({ tasks, days }) {
+  const convertedDays = Object.fromEntries(Object.entries(days).map(([date, day]) => {
+    const chosen = taskIdsChosenOn(day)
+    const dayTasks = tasks.filter(task => chosen.has(task.id)).map(({ id, description }) => ({ id, description }))
+    return [date, dayTasks.length > 0 ? { ...day, tasks: dayTasks } : day]
+  }))
+  return { lastTaskId: tasks.reduce((highest, task) => Math.max(highest, task.id), 0), days: convertedDays }
 }
 
 // The tasks a stored day assigns an entry, chat or site part to or hand-sets hours for.
