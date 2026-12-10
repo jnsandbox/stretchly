@@ -13,7 +13,9 @@ export const notWork = 'not-work'
 
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
-const quarterHourSeconds = 15 * 60
+const minutesPerHour = 60
+const quarterHourMinutes = 15
+const quarterHourSeconds = quarterHourMinutes * 60
 const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
@@ -332,8 +334,8 @@ export default class TaskHours {
     return proposal
   }
 
-  // Fixes a task's booked hours for the day, typed as decimal hours and kept as whole
-  // quarter hours; empty text or null clears it, so the task goes back to its share.
+  // Fixes a task's booked hours for the day, typed like `1h30`, `45m` or `1.5` and kept as
+  // whole quarter hours; empty text or null clears it, so the task goes back to its share.
   setBookedHours ({ date, task, hours }) {
     const stored = this.#read()
     const day = storedDayOf(stored, date)
@@ -620,16 +622,30 @@ export default class TaskHours {
 // comma is decimal hours, as in the booked hours fields, never hours and minutes.
 function parsedMinutes (typed) {
   const text = typed.trim().toLowerCase()
-  const minutesOnly = /^(\d+)m?$/.exec(text)
-  if (minutesOnly) return Number(minutesOnly[1])
+  const bareMinutes = /^(\d+)$/.exec(text)
+  if (bareMinutes) return Number(bareMinutes[1])
   const decimalHours = /^(\d*[.,]\d+)h?$/.exec(text)
-  if (decimalHours) return Math.round(Number(decimalHours[1].replace(',', '.')) * 60)
-  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text) || /^(\d+):(\d{2})$/.exec(text)
-  const minutes = Number(hoursAndMinutes?.[2] ?? 0)
-  if (!hoursAndMinutes || minutes > 59) {
+  if (decimalHours) return Math.round(Number(decimalHours[1].replace(',', '.')) * minutesPerHour)
+  const clock = /^(\d+):(\d{2})$/.exec(text)
+  const minutes = clock ? totalMinutes(clock[1], clock[2]) : minutesWithUnits(text)
+  if (minutes === null) {
     throw new Error(`"${typed}" is not an amount of time; type it like 1h, 1.25h, 45, 1:15 or 1h30.`)
   }
-  return Number(hoursAndMinutes[1]) * 60 + minutes
+  return minutes
+}
+
+// Minutes in text with units: minutes like `90m`, or hours with minutes like `1h30`,
+// `1h 30m` or `1h`. Null for anything else, so each field refuses it in its own words.
+function minutesWithUnits (text) {
+  const minutesOnly = /^(\d+)m$/.exec(text)
+  if (minutesOnly) return Number(minutesOnly[1])
+  const hoursAndMinutes = /^(\d+)h(?:\s*(\d{1,2})m?)?$/.exec(text)
+  return hoursAndMinutes ? totalMinutes(hoursAndMinutes[1], hoursAndMinutes[2] ?? '0') : null
+}
+
+// Null when the minutes are past 59, as `1h75` is not hours and minutes.
+function totalMinutes (hours, minutes) {
+  return Number(minutes) > 59 ? null : Number(hours) * minutesPerHour + Number(minutes)
 }
 
 function typedTimeOfDay (typed) {
@@ -649,17 +665,18 @@ function parsedTimeOfDay (typed) {
   return `${padded(Number(match[1]))}:${minutes}`
 }
 
-// Whole quarter hours in hours typed with a decimal point or comma, or given as a number;
-// null for empty text or null.
+// Whole quarter hours in hours typed bare like `0.5` or `1,5`, minutes like `33m`, or hours
+// with minutes like `1h30`, `1h 30m` or `1h`; null for empty text or null. `1.25 h` is
+// taken too, as that is how the field shows a stored value.
 function typedQuarters (typed) {
   if (typed === null) return null
-  const text = String(typed).trim().replace(',', '.')
+  const text = String(typed).trim().toLowerCase()
   if (text === '') return null
-  const hours = Number(text)
-  if (!/^\d*\.?\d+$|^\d+\.$/.test(text) || !Number.isFinite(hours)) {
-    throw new Error(`"${typed}" is not a number of hours; type it like 2.5.`)
-  }
-  return Math.round(hours * quartersPerHour)
+  const bareHours = /^(\d*[.,]?\d+|\d+[.,])(?:\s*h)?$/.exec(text)
+  if (bareHours) return Math.round(Number(bareHours[1].replace(',', '.')) * quartersPerHour)
+  const minutes = minutesWithUnits(text)
+  if (minutes === null) throw new Error(`"${typed}" is not a time; type it like 1h30, 45m or 1.5.`)
+  return Math.round(minutes / quarterHourMinutes)
 }
 
 // Clockify's English Detailed report columns, in its order, so its importers take the file.
