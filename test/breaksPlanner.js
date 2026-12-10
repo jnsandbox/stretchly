@@ -297,4 +297,98 @@ describe('breaksPlanner', () => {
       breaksPlanner.dndManager.stop()
     })
   })
+  describe('a break started early and then postponed', () => {
+    const oneMinute = 60 * 1000
+    let startedAt = null
+    let breakEvents = null
+
+    // Wires the planner as the main process does, recording each warning and break start
+    // with the minutes since the test began.
+    beforeEach(() => {
+      breaksPlanner.settings.set('microbreakNotificationInterval', oneMinute)
+      breaksPlanner.settings.set('breakNotificationInterval', oneMinute)
+      breaksPlanner.settings.set('microbreakPostponeTime', 2 * oneMinute)
+      breaksPlanner.settings.set('breakPostponeTime', 5 * oneMinute)
+      breaksPlanner.nextBreak()
+      startedAt = Date.now()
+      breakEvents = []
+      const minutesSinceStart = () => (Date.now() - startedAt) / oneMinute
+      for (const breakType of ['mini', 'long']) {
+        const eventSuffix = breakType === 'mini' ? 'Microbreak' : 'Break'
+        breaksPlanner.on(`start${eventSuffix}Notification`, () => {
+          breakEvents.push([`${breakType} warning`, minutesSinceStart()])
+          breaksPlanner.nextBreakAfterNotification()
+        })
+        breaksPlanner.on(`start${eventSuffix}`, () => {
+          breakEvents.push([breakType, minutesSinceStart()])
+          breaksPlanner.emit(breakType === 'mini' ? 'microbreakStarted' : 'breakStarted', false)
+        })
+        breaksPlanner.on(`finish${eventSuffix}`, () => breaksPlanner.nextBreak())
+      }
+    })
+
+    it('brings the break that was due at its time when skipped ahead to a Long break', () => {
+      vi.advanceTimersByTime(2 * oneMinute)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(8 * oneMinute)
+      expect(breakEvents).toEqual([['long', 2], ['mini warning', 9], ['mini', 10]])
+    })
+
+    it('brings the break that was due at the end of the postpone when that is later', () => {
+      vi.advanceTimersByTime(7 * oneMinute)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(5 * oneMinute)
+      expect(breakEvents).toEqual([['long', 7], ['mini warning', 11], ['mini', 12]])
+    })
+
+    it('brings the Long break that was due at its time when skipped ahead to a Mini break', () => {
+      breaksPlanner.nextBreak()
+      expect(breaksPlanner.plannedBreakType).toBe('long')
+      vi.advanceTimersByTime(2 * oneMinute)
+      breaksPlanner.skipToMicrobreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(8 * oneMinute)
+      expect(breakEvents).toEqual([['mini', 2], ['long warning', 9], ['long', 10]])
+    })
+
+    it('leaves the postpones of the break that was due as they were', () => {
+      vi.advanceTimersByTime(10 * oneMinute)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(oneMinute / 2)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(5 * oneMinute)
+      expect(breakEvents).toEqual([['mini warning', 9], ['mini', 10], ['long', 10.5], ['mini warning', 14.5], ['mini', 15.5]])
+      expect(breaksPlanner.postponesNumber).toBe(1)
+      expect(breaksPlanner.postponesOfCurrentBreak).toBe(1)
+    })
+
+    it('starts the schedule over when the early break is sat through', () => {
+      vi.advanceTimersByTime(2 * oneMinute)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(breaksPlanner.settings.get('breakDuration') + 10 * oneMinute)
+      expect(breakEvents).toEqual([['long', 2], ['mini warning', 16], ['mini', 17]])
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(2 * oneMinute)
+      expect(breakEvents.slice(3)).toEqual([['mini warning', 18], ['mini', 19]])
+    })
+
+    it('starts the schedule over when the early break is closed before its end', () => {
+      vi.advanceTimersByTime(2 * oneMinute)
+      breaksPlanner.skipToBreak(0)
+      vi.advanceTimersByTime(oneMinute)
+      breaksPlanner.nextBreak()
+      vi.advanceTimersByTime(10 * oneMinute)
+      expect(breakEvents).toEqual([['long', 2], ['mini warning', 12], ['mini', 13]])
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(2 * oneMinute)
+      expect(breakEvents.slice(3)).toEqual([['mini warning', 14], ['mini', 15]])
+    })
+  })
 })
