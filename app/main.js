@@ -35,7 +35,7 @@ import BreakLog from './utils/breakLog.js'
 import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
 import TaskHours from './utils/taskHours.js'
-import { readSavedSchedule, writeSavedSchedule } from './utils/breakScheduleFile.js'
+import { keepScheduleSaved, readSavedSchedule } from './utils/breakScheduleFile.js'
 import { scheduleOnRestart } from './utils/restartSchedule.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -100,7 +100,7 @@ let updateChecker
 let currentTrayIconPath = null
 let currentTrayMenuTemplate = null
 let trayUpdateIntervalObj = null
-let breakScheduleSaveTimer = null
+let stopSavingBreakSchedule = null
 let endBreakShortcutSupported
 
 if (insideWindowsPortable()) {
@@ -216,7 +216,7 @@ app.on('before-quit', (event) => {
     event.preventDefault()
   } else {
     breakLog?.recordQuit({ millisecondsToNextBreak: breakPlanner?.timeToNextBreak ?? null })
-    stopSavingBreakSchedule()
+    stopSavingBreakSchedule?.()
     globalShortcut.unregisterAll()
     // Clean up D-Bus connections
     if (autostartManager) {
@@ -249,31 +249,6 @@ function planFirstBreak () {
     breakPlanner.nextBreak()
     log.info('Stretchly: starting a full interval, no saved schedule to keep')
   }
-}
-
-function saveBreakSchedule () {
-  try {
-    writeSavedSchedule(breakScheduleFilePath(), breakPlanner.savedSchedule())
-  } catch (error) {
-    log.warn(`Stretchly: could not save the break schedule: ${error.message}`)
-  }
-}
-
-// Saving once a minute as well dates the last write within a minute of a crash, which the
-// restart rule reads as when Stretchly closed.
-function startSavingBreakSchedule () {
-  breakPlanner.on('scheduleChanged', saveBreakSchedule)
-  breakScheduleSaveTimer = setInterval(saveBreakSchedule, 60 * 1000)
-  saveBreakSchedule()
-}
-
-// Saved one last time, then no more, so windows closing on the way out change nothing.
-function stopSavingBreakSchedule () {
-  if (!breakPlanner || !breakScheduleSaveTimer) return
-  saveBreakSchedule()
-  breakPlanner.off('scheduleChanged', saveBreakSchedule)
-  clearInterval(breakScheduleSaveTimer)
-  breakScheduleSaveTimer = null
 }
 
 async function initialize (isAppStart = true) {
@@ -457,7 +432,11 @@ async function initialize (isAppStart = true) {
     breakPlanner.on('updateToolTip', function () {
       updateTray()
     })
-    startSavingBreakSchedule()
+    stopSavingBreakSchedule = keepScheduleSaved({
+      breakPlanner,
+      filePath: breakScheduleFilePath(),
+      onError: (error) => log.warn(`Stretchly: could not save the break schedule: ${error.message}`)
+    })
   } else {
     breakPlanner.clear()
     breakPlanner.appExclusionsManager.reinitialize(settings)

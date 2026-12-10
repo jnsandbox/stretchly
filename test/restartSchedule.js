@@ -44,6 +44,17 @@ describe('scheduleOnRestart', () => {
     expect(decision.nextBreak).toBe(null)
   })
 
+  // The planner works the kind out again from the cycle position after a warning or a postpone.
+  it.each([
+    ['breaks per Long break changed', 'mini', 3, { breakInterval: 2 }],
+    ['Long breaks switched on with a Mini-only cycle position', 'mini', 0, { break: true }]
+  ])('starts a full interval when the saved kind disagrees with its cycle position: %s', (_, breakType, breakNumber, changedSettings) => {
+    const savedSchedule = savedAt(startTime - oneMinute, { dueAt: startTime + oneMinute, breakType, breakNumber })
+    const settingsNow = { get: (key) => key in changedSettings ? changedSettings[key] : defaultSettings[key] }
+    const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings: settingsNow, startTime })
+    expect(decision.nextBreak).toBe(null)
+  })
+
   it('keeps the next break\'s time, kind, cycle position and postpones after a quick restart', () => {
     const dueAt = startTime + 10 * oneMinute
     const savedSchedule = savedAt(startTime - oneMinute, {
