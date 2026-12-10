@@ -73,12 +73,14 @@ export function drawStart (container, result, actions) {
   const hint = result.estimated.start !== null
     ? `first input ${result.estimated.start}, estimated until Start is typed`
     : result.firstInput === null ? null : `first input ${result.firstInput}`
-  drawTimeOfDay(container, actions, {
-    label: 'Start',
-    value: result.start,
-    hint,
-    store: (typed) => window.taskHours.setStart({ date: result.date, start: typed })
-  })
+  const store = (typed) => window.taskHours.setStart({ date: result.date, start: typed })
+  let useEstimate = null
+  if (result.estimated.start !== null) {
+    useEstimate = document.createElement('button')
+    useEstimate.textContent = `Use ${result.estimated.start}`
+    useEstimate.onclick = () => actions.change(() => store(result.estimated.start))
+  }
+  drawTimeOfDay(container, actions, { label: 'Start', value: result.start, hint, store, beside: useEstimate })
 }
 
 export function drawEnd (container, result, actions) {
@@ -90,7 +92,7 @@ export function drawEnd (container, result, actions) {
   })
 }
 
-function drawTimeOfDay (container, actions, { label, value, hint, store }) {
+function drawTimeOfDay (container, actions, { label, value, hint, store, beside = null }) {
   container.replaceChildren()
   const field = document.createElement('input')
   field.type = 'text'
@@ -117,6 +119,7 @@ function drawTimeOfDay (container, actions, { label, value, hint, store }) {
   }
   field.onblur = save
   container.append(cell(label, 'label'), field)
+  if (beside !== null) container.append(beside)
   if (hint !== null) container.append(cell(hint, 'hint'))
 }
 
