@@ -292,7 +292,7 @@ export function drawUsage (usage, result, actions) {
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
-        taskPicker(result.tasks, child.task, entry.chats ? 'As workspace' : 'As site', choice, actions)
+        taskPicker(result.tasks, child.task, `As ${entry.childrenFollow}`, choice, actions)
       )
     }
   }

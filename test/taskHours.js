@@ -208,6 +208,36 @@ describe('the task-hours day result', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1280, Design: 180 })
   })
 
+  it('lists the pages under Brave · other tabs from a minute and books a page to its own task, the other pages to the entry\'s', async () => {
+    const brave = (clock, title) => retitle(clock, 1, 'brave-browser.desktop', `${title} - Brave`)
+    await writeFocusLog([
+      focus('08:00:00', 1, 'brave-browser.desktop', 'Attention is all you need - Brave'),
+      brave('08:05:00', 'Vitest docs'),
+      brave('08:09:00', 'Weather'),
+      brave('08:09:40', 'News'),
+      event('08:10:10', 'lock')
+    ])
+    const module = taskHours()
+    const research = module.addTask({ description: 'Research' })
+    const tooling = module.addTask({ description: 'Tooling' })
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Brave · other tabs', task: tooling.id })
+    module.assign({ date, entry: 'Brave · other tabs', part: 'Attention is all you need', task: research.id })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Brave · other tabs')).toMatchObject({
+      seconds: 610,
+      task: tooling.id,
+      childrenFollow: 'other tabs',
+      parts: [
+        { name: 'Attention is all you need', seconds: 300, task: research.id },
+        { name: 'Vitest docs', seconds: 240, task: null },
+        { name: 'shorter tabs', seconds: 70, duration: '1m', task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ Research: 300, Tooling: 310 })
+  })
+
   it('reads back the same tasks and choices from the file, written whole through a temporary file', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
