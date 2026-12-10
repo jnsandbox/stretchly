@@ -24,7 +24,8 @@ describe('break schedule file', () => {
   it('reads back the schedule it wrote', () => {
     const schedule = {
       writtenAt: '2026-12-10T08:00:00.000Z',
-      nextBreak: { dueAt: '2026-12-10T08:10:00.000Z', breakType: 'long', breakNumber: 3, postponesNumber: 1, postponesOfCurrentBreak: 1 }
+      nextBreak: { dueAt: '2026-12-10T08:10:00.000Z', breakType: 'long', cyclePlace: { breakNumber: 3, postponesNumber: 1, postponesOfCurrentBreak: 1 }, keptBreak: null },
+      pause: null
     }
     writeSavedSchedule(filePath, schedule)
     expect(readSavedSchedule(filePath)).toEqual(schedule)
@@ -73,7 +74,7 @@ describe('break schedule file', () => {
 
     it('saves the schedule when it changes', () => {
       breaksPlanner.postponeCurrentBreak()
-      expect(readSavedSchedule(filePath).nextBreak.postponesNumber).toBe(1)
+      expect(readSavedSchedule(filePath).nextBreak.cyclePlace.postponesNumber).toBe(1)
     })
 
     it('saves once more on stopping and then no more', () => {
@@ -82,7 +83,7 @@ describe('break schedule file', () => {
       expect(Date.parse(readSavedSchedule(filePath).writtenAt)).toBe(Date.now())
       breaksPlanner.postponeCurrentBreak()
       vi.advanceTimersByTime(2 * oneMinute)
-      expect(readSavedSchedule(filePath).nextBreak.postponesNumber).toBe(0)
+      expect(readSavedSchedule(filePath).nextBreak.cyclePlace.postponesNumber).toBe(0)
     })
   })
 })

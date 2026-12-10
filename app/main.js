@@ -245,14 +245,17 @@ function scheduleDecidedAtStart () {
 }
 
 function planFirstBreak (decision) {
-  if (decision.nextBreak) {
-    breakPlanner.restoreNextBreak(decision.nextBreak)
-    const scheduleSource = decision.awayBreak
-      ? `starting breaks over after a break away (${decision.awayBreak.cause}) while closed, ended at ${new Date(decision.awayBreak.endedAt).toISOString()}`
-      : 'keeping the saved schedule'
+  breakPlanner.restoreSchedule(decision)
+  const awaySource = decision.awayBreak
+    ? `after a break away (${decision.awayBreak.cause}) while closed, ended at ${new Date(decision.awayBreak.endedAt).toISOString()}`
+    : null
+  if (decision.pause) {
+    const pauseEnd = `keeping the saved pause until ${new Date(decision.pause.endsAt).toISOString()}`
+    log.info(`Stretchly: ${pauseEnd}${awaySource ? `, breaks start over at its end ${awaySource}` : ''}`)
+  } else if (decision.nextBreak) {
+    const scheduleSource = awaySource ? `starting breaks over ${awaySource}` : 'keeping the saved schedule'
     log.info(`Stretchly: ${scheduleSource}, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
   } else {
-    breakPlanner.nextBreak()
     log.info('Stretchly: starting a full interval, no saved schedule to keep')
   }
 }
@@ -824,8 +827,9 @@ function getBlurredBackgroundWindowOptions () {
   }
 }
 
-// startedEarly is set when a skip ahead brought this break on.
-function startMicrobreak ({ startedEarly = false } = {}) {
+// startedEarly is set when a skip ahead brought this break on; shownAgain when it shows
+// again after a pause or a restart.
+function startMicrobreak ({ startedEarly = false, shownAgain = false } = {}) {
   // don't start another break if break running
   if (microbreakWins) {
     log.warn('Stretchly: Mini break already running, not starting Mini break')
@@ -840,7 +844,7 @@ function startMicrobreak ({ startedEarly = false } = {}) {
 
   const modalPath = 'file://' + join(__dirname, '/microbreak.html')
   microbreakWins = []
-  breakLog.noteBreakShown({ breakType: 'mini', startedEarly })
+  breakLog.noteBreakShown({ breakType: 'mini', startedEarly, shownAgain })
 
   const idea = nextIdea || (settings.get('ideas') ? microbreakIdeas.randomElement : [''])
   nextIdea = null
@@ -995,7 +999,7 @@ function startMicrobreak ({ startedEarly = false } = {}) {
   }
 }
 
-function startBreak ({ startedEarly = false } = {}) {
+function startBreak ({ startedEarly = false, shownAgain = false } = {}) {
   if (breakWins) {
     log.warn('Stretchly: Long break already running, not starting Long break')
     return
@@ -1012,7 +1016,7 @@ function startBreak ({ startedEarly = false } = {}) {
 
   const modalPath = 'file://' + join(__dirname, '/break.html')
   breakWins = []
-  breakLog.noteBreakShown({ breakType: 'long', startedEarly })
+  breakLog.noteBreakShown({ breakType: 'long', startedEarly, shownAgain })
 
   const { headline, dayLines, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
   // The window draws the day's lines where a text given on the command line would go.

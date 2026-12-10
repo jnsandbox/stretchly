@@ -8,34 +8,57 @@ export function closedAt (savedSchedule) {
   return Date.parse(savedSchedule?.writtenAt)
 }
 
+// No break planned and no pause, so the planner starts a full interval from the start.
+function fullInterval () {
+  return { nextBreak: null, pause: null, awayBreak: null }
+}
+
 // Takes no clock and no file, so every restart case can be tested from plain values.
-// A nextBreak of null means a full interval from the start. awayBreak is the break found in
-// the focus log, { endedAt, awayMilliseconds, cause }, for the break log, or null.
+// A nextBreak and pause both null mean a full interval from the start. awayBreak is the break
+// found in the focus log, { endedAt, awayMilliseconds, cause }, for the break log, or null.
 export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, startTime }) {
   const writtenAtMilliseconds = closedAt(savedSchedule)
-  const savedNextBreak = usableNextBreak(savedSchedule, settings)
-  if (Number.isNaN(writtenAtMilliseconds) || savedNextBreak === null) return { nextBreak: null, awayBreak: null }
+  if (Number.isNaN(writtenAtMilliseconds)) return fullInterval()
+  const savedPause = usablePause(savedSchedule.pause, settings)
+  const savedNextBreak = usableNextBreak(savedSchedule.nextBreak, settings)
+  if (savedPause === null && savedNextBreak === null) return fullInterval()
   const closedMilliseconds = startTime - writtenAtMilliseconds
   const naturalBreakMilliseconds = settings.get('naturalBreaksInactivityResetTime')
   const focusLogCanAnswer = focusLogLines.some(line =>
     lineTime(line) >= writtenAtMilliseconds && lineTime(line) < startTime)
+  let awayBreak = null
   if (focusLogCanAnswer) {
     const lastAwayStretch = awaySpells(focusLogLines, startTime)
       .filter(spell => spell.until > writtenAtMilliseconds && spell.until - spell.from >= naturalBreakMilliseconds)
       .at(-1)
     if (lastAwayStretch) {
-      const nextBreak = freshCycleAfter(settings, lastAwayStretch.until)
-      return {
-        nextBreak: nextBreak && { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) },
-        awayBreak: { endedAt: lastAwayStretch.until, awayMilliseconds: lastAwayStretch.until - lastAwayStretch.from, cause: lastAwayStretch.cause }
-      }
+      awayBreak = { endedAt: lastAwayStretch.until, awayMilliseconds: lastAwayStretch.until - lastAwayStretch.from, cause: lastAwayStretch.cause }
     }
-  } else if (closedMilliseconds >= naturalBreakMilliseconds) {
-    // With no line in the closed time the log cannot say whether the user was away, so a
-    // closure as long as a natural break counts as one.
-    return { nextBreak: null, awayBreak: null }
   }
-  return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) }, awayBreak: null }
+  // With no line in the closed time the log cannot say whether the user was away, so a
+  // closure as long as a natural break counts as one, ending at the start.
+  const closedTimeCountsAsBreak = !focusLogCanAnswer && closedMilliseconds >= naturalBreakMilliseconds
+  if (savedPause !== null && savedPause.endsAt > startTime) {
+    // A break during a pause leaves breaks to start over when the pause ends.
+    const breakTakenDuringPause = awayBreak !== null || closedTimeCountsAsBreak
+    return { nextBreak: null, pause: breakTakenDuringPause ? { ...savedPause, resumesFrom: null } : savedPause, awayBreak }
+  }
+  if (closedTimeCountsAsBreak) return fullInterval()
+  const nextBreak = savedPause === null
+    ? (awayBreak === null ? savedNextBreak : freshCycleAfter(settings, awayBreak.endedAt))
+    : breakAfterPauseEnded(savedPause, awayBreak, settings)
+  return { nextBreak: nextBreak && { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) }, pause: null, awayBreak }
+}
+
+// A pause that ended while closed picks up where it left off from the time it ended. After
+// a break taken during it, breaks start over from its end, or from the end of a break found
+// after it.
+function breakAfterPauseEnded ({ endsAt, resumesFrom }, awayBreak, settings) {
+  if (resumesFrom === null || awayBreak !== null) {
+    return freshCycleAfter(settings, Math.max(endsAt, awayBreak?.endedAt ?? endsAt))
+  }
+  const { millisecondsLeft, ...plannedBreak } = resumesFrom
+  return { ...plannedBreak, dueAt: endsAt + millisecondsLeft }
 }
 
 // The first break of a fresh cycle after a break ending at breakEnd, no postpones used; null
@@ -44,7 +67,12 @@ function freshCycleAfter (settings, breakEnd) {
   const firstBreak = firstBreakOfFreshCycle(settings)
   if (firstBreak === null) return null
   const { breakType, breakNumber, interval } = firstBreak
-  return { dueAt: breakEnd + interval, breakType, breakNumber, postponesNumber: 0, postponesOfCurrentBreak: 0 }
+  return {
+    dueAt: breakEnd + interval,
+    breakType,
+    cyclePlace: { breakNumber, postponesNumber: 0, postponesOfCurrentBreak: 0 },
+    keptBreak: null
+  }
 }
 
 // A break that came due while closed waits one postpone time of its kind, so a start never
@@ -54,23 +82,58 @@ function dueAtAfterRestart (nextBreak, settings, startTime) {
   return startTime + settings.get(`${settingsPrefixOfBreakType[nextBreak.breakType]}PostponeTime`)
 }
 
-// The saved next break with its due time as milliseconds, or null when the file holds none
-// Stretchly can plan: garbled, or of a kind its cycle position no longer gives, since the
-// planner works the kind out again from that position after a warning or a postpone.
-function usableNextBreak (savedSchedule, settings) {
-  const nextBreak = savedSchedule?.nextBreak
-  if (!nextBreak || typeof nextBreak !== 'object') return null
-  const dueAt = Date.parse(nextBreak.dueAt)
-  const countsAreUsable = ['breakNumber', 'postponesNumber', 'postponesOfCurrentBreak']
-    .every(countName => Number.isInteger(nextBreak[countName]) && nextBreak[countName] >= 0)
-  if (Number.isNaN(dueAt) || !countsAreUsable) return null
-  const settingsPrefix = settingsPrefixOfBreakType[nextBreak.breakType]
-  if (!settingsPrefix || settingsPrefix !== settingsPrefixAtCyclePosition(settings, nextBreak.breakNumber)) return null
-  return {
-    dueAt,
-    breakType: nextBreak.breakType,
-    breakNumber: nextBreak.breakNumber,
-    postponesNumber: nextBreak.postponesNumber,
-    postponesOfCurrentBreak: nextBreak.postponesOfCurrentBreak
+// The saved pause with its end as milliseconds, or null when the file holds none. A resume
+// point it cannot plan leaves breaks to start over when the pause ends.
+function usablePause (savedPause, settings) {
+  if (!savedPause || typeof savedPause !== 'object') return null
+  const endsAt = Date.parse(savedPause.endsAt)
+  if (Number.isNaN(endsAt)) return null
+  const resumesFrom = usablePlannedBreak(savedPause.resumesFrom, settings)
+  const millisecondsLeft = savedPause.resumesFrom?.millisecondsLeft
+  if (resumesFrom === null || !(Number.isFinite(millisecondsLeft) && millisecondsLeft >= 0)) {
+    return { endsAt, resumesFrom: null }
   }
+  return { endsAt, resumesFrom: { ...resumesFrom, millisecondsLeft } }
+}
+
+// The saved next break with its due times as milliseconds, or null when the file holds none
+// Stretchly can plan.
+function usableNextBreak (savedNextBreak, settings) {
+  const plannedBreak = usablePlannedBreak(savedNextBreak, settings)
+  const dueAt = Date.parse(savedNextBreak?.dueAt)
+  if (plannedBreak === null || Number.isNaN(dueAt)) return null
+  return { ...plannedBreak, dueAt }
+}
+
+// A saved break's kind, cycle place and the break it stepped in front of, if started early;
+// null when any of them is unusable.
+function usablePlannedBreak (savedBreak, settings) {
+  const kindAndPlace = usableKindAndPlace(savedBreak, settings)
+  if (kindAndPlace === null) return null
+  const savedKeptBreak = savedBreak.keptBreak ?? null
+  if (savedKeptBreak === null) return { ...kindAndPlace, keptBreak: null }
+  const keptBreak = usableKindAndPlace(savedKeptBreak, settings)
+  const keptDueAt = Date.parse(savedKeptBreak.dueAt)
+  if (keptBreak === null || Number.isNaN(keptDueAt)) return null
+  return { ...kindAndPlace, keptBreak: { ...keptBreak, dueAt: keptDueAt } }
+}
+
+// A saved break's kind and cycle place, or null when garbled or of a kind its cycle position
+// no longer gives, since the planner works the kind out again from that position after a
+// warning or a postpone.
+function usableKindAndPlace (savedBreak, settings) {
+  if (!savedBreak || typeof savedBreak !== 'object') return null
+  const cyclePlace = usableCyclePlace(savedBreak.cyclePlace)
+  if (cyclePlace === null) return null
+  const settingsPrefix = settingsPrefixOfBreakType[savedBreak.breakType]
+  if (!settingsPrefix || settingsPrefix !== settingsPrefixAtCyclePosition(settings, cyclePlace.breakNumber)) return null
+  return { breakType: savedBreak.breakType, cyclePlace }
+}
+
+function usableCyclePlace (savedCyclePlace) {
+  if (!savedCyclePlace || typeof savedCyclePlace !== 'object') return null
+  const countNames = ['breakNumber', 'postponesNumber', 'postponesOfCurrentBreak']
+  const countsAreUsable = countNames.every(countName => Number.isInteger(savedCyclePlace[countName]) && savedCyclePlace[countName] >= 0)
+  if (!countsAreUsable) return null
+  return Object.fromEntries(countNames.map(countName => [countName, savedCyclePlace[countName]]))
 }

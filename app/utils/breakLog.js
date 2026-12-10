@@ -57,10 +57,11 @@ export default class BreakLog {
 
   // breakType is 'mini' or 'long'. Break events and a quit read the popup shown last.
   // startedEarly marks a break a skip ahead brought on, as opposed to the schedule; it
-  // writes a line, so a skip whose break never starts leaves none.
-  noteBreakShown ({ breakType, startedEarly = false }) {
-    this.shownBreak = { breakType, shownAt: Date.now() }
-    if (startedEarly) {
+  // writes a line, so a skip whose break never starts leaves none. shownAgain marks one shown
+  // again after a pause or a restart, whose first showing wrote that line.
+  noteBreakShown ({ breakType, startedEarly = false, shownAgain = false }) {
+    this.shownBreak = { breakType, shownAt: Date.now(), startedEarly }
+    if (startedEarly && !shownAgain) {
       this._append({ event: 'started_early', break_type: breakType })
     }
   }
@@ -180,7 +181,8 @@ export default class BreakLog {
     this._append({
       ...fields,
       break_type: this.shownBreak?.breakType ?? null,
-      seconds_shown: this.shownBreak ? secondsToOneDecimal(Date.now() - this.shownBreak.shownAt) : null
+      seconds_shown: this.shownBreak ? secondsToOneDecimal(Date.now() - this.shownBreak.shownAt) : null,
+      ...(this.shownBreak?.startedEarly && { started_early: true })
     })
   }
 

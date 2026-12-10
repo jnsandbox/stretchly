@@ -143,6 +143,27 @@ describe('breakLog', () => {
     ])
   })
 
+  it('marks the lines of a break started early as started early', async () => {
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.noteBreakShown({ breakType: 'long', startedEarly: true })
+    vi.advanceTimersByTime(4000)
+    breakLog.recordPostponed({ previousPostpones: 0 })
+    expect(await readLogLinesWithoutTime()).toEqual([
+      { event: 'started_early', break_type: 'long' },
+      { event: 'postponed', previous_postpones: 0, break_type: 'long', seconds_shown: 4, started_early: true }
+    ])
+  })
+
+  it('writes no second started-early line for a break started early showing again, and keeps its mark', async () => {
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.noteBreakShown({ breakType: 'long', startedEarly: true, shownAgain: true })
+    vi.advanceTimersByTime(4000)
+    breakLog.recordPostponed({ previousPostpones: 0 })
+    expect(await readLogLinesWithoutTime()).toEqual([
+      { event: 'postponed', previous_postpones: 0, break_type: 'long', seconds_shown: 4, started_early: true }
+    ])
+  })
+
   it('writes a quit during a break with the break type and the seconds it was shown', async () => {
     const breakLog = new BreakLog(logFilePath)
     breakLog.noteBreakShown({ breakType: 'long' })
