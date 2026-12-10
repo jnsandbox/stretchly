@@ -36,7 +36,8 @@ import AwayBreaks from './utils/awayBreaks.js'
 import { longBreakWarning, longBreakWindowText } from './utils/breakLogSummary.js'
 import TaskHours from './utils/taskHours.js'
 import { keepScheduleSaved, readSavedSchedule } from './utils/breakScheduleFile.js'
-import { scheduleOnRestart } from './utils/restartSchedule.js'
+import { closedAt, scheduleOnRestart } from './utils/restartSchedule.js'
+import { defaultFocusLogPath, readFocusLogSince } from './utils/focusLogSummary.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -233,18 +234,23 @@ function breakScheduleFilePath () {
   return join(app.getPath('userData'), 'break-schedule.json')
 }
 
-// Picks up the schedule saved before Stretchly last closed. No focus-log lines are passed,
-// so the restart rule decides from the closed time alone.
-function planFirstBreak () {
-  const decision = scheduleOnRestart({
-    savedSchedule: readSavedSchedule(breakScheduleFilePath()),
-    focusLogLines: [],
-    settings,
-    startTime: Date.now()
-  })
+// Decides the schedule from the one saved before Stretchly last closed and the focus log
+// for the time it was closed, read from before that time so a stretch away is measured whole.
+function scheduleDecidedAtStart () {
+  const startTime = Date.now()
+  const savedSchedule = readSavedSchedule(breakScheduleFilePath())
+  const closedAtMilliseconds = closedAt(savedSchedule)
+  const focusLogLines = Number.isNaN(closedAtMilliseconds) ? [] : readFocusLogSince(defaultFocusLogPath, closedAtMilliseconds, startTime).lines
+  return scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
+}
+
+function planFirstBreak (decision) {
   if (decision.nextBreak) {
     breakPlanner.restoreNextBreak(decision.nextBreak)
-    log.info(`Stretchly: keeping the saved schedule, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
+    const scheduleSource = decision.awayBreak
+      ? `starting breaks over after a break away (${decision.awayBreak.cause}) while closed, ended at ${new Date(decision.awayBreak.endedAt).toISOString()}`
+      : 'keeping the saved schedule'
+    log.info(`Stretchly: ${scheduleSource}, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
   } else {
     breakPlanner.nextBreak()
     log.info('Stretchly: starting a full interval, no saved schedule to keep')
@@ -378,11 +384,6 @@ async function initialize (isAppStart = true) {
       })
     })
   }
-  // After the settings store, which creates the userData folder on a first run.
-  if (!breakLog) {
-    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
-    breakLog.recordStart()
-  }
   if (!taskHours) {
     taskHours = new TaskHours({
       filePath: join(app.getPath('userData'), 'task-hours.json'),
@@ -390,9 +391,15 @@ async function initialize (isAppStart = true) {
       focusOnlyJitsiRooms: () => settings.get('focusOnlyJitsiRooms')
     })
   }
+  // After the settings store, which creates the userData folder on a first run. The schedule
+  // is decided before the start line, which a break found in the focus log must precede.
   if (!breakPlanner) {
+    breakLog = new BreakLog(join(app.getPath('userData'), 'breaks.jsonl'))
+    const restartDecision = scheduleDecidedAtStart()
+    if (restartDecision.awayBreak) breakLog.recordFoundAwayBreak(restartDecision.awayBreak)
+    breakLog.recordStart()
     breakPlanner = new BreaksPlanner(settings)
-    planFirstBreak()
+    planFirstBreak(restartDecision)
     breakPlanner.on('startMicrobreakNotification', () => { startMicrobreakNotification() })
     breakPlanner.on('startBreakNotification', () => { startBreakNotification() })
     breakPlanner.on('startMicrobreak', (start) => { startMicrobreak(start) })

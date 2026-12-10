@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import log from 'electron-log/main.js'
 import { longBreakWarning, longBreakWindowText } from '../app/utils/breakLogSummary'
+import BreakLog from '../app/utils/breakLog'
 
 vi.mock('electron-log/main.js', () => ({ default: { warn: vi.fn() } }))
 
@@ -262,6 +263,17 @@ describe('long break window headline across a restart', () => {
       startedAtEightRestartedAtNineFiftySix[1]
     ])
     expect(headline(new Date('2026-10-20T08:00:00.000+02:00').getTime())).toBe('60 minutes since your last break')
+  })
+
+  it('counts from a break found in the focus log at the restart', async () => {
+    await writeLog([
+      startedAtEightRestartedAtNineFiftySix[0],
+      { time: '2026-10-20T09:00:00.000+02:00', event: 'quit', minutes_to_next_break: 5 }
+    ])
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.recordFoundAwayBreak({ endedAt: Date.parse('2026-10-20T09:40:00.000+02:00'), awayMilliseconds: 900000, cause: 'lock' })
+    breakLog.recordStart()
+    expect(headline(new Date('2026-10-20T08:00:00.000+02:00').getTime())).toBe('20 minutes since your last break')
   })
 
   it('counts from when work started when today\'s last break ended before it', async () => {

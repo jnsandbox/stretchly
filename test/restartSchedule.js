@@ -20,6 +20,24 @@ function savedAt (writtenAt, nextBreak) {
   }
 }
 
+function focusLine (time, event) {
+  return { time: new Date(time).toISOString(), event }
+}
+
+// A saved Long break with postpones used, due well after the start, so a restart that keeps
+// it and one that starts over give different answers.
+function savedLongBreakClosedAt (closedAt) {
+  return savedAt(closedAt, {
+    dueAt: startTime + 40 * oneMinute, breakType: 'long', breakNumber: 3, postponesNumber: 2, postponesOfCurrentBreak: 1
+  })
+}
+
+// Default settings: a Mini break every 10 minutes, so a fresh cycle's first break is a Mini
+// break 10 minutes after the break ends.
+function freshCycleAfter (breakEnd) {
+  return { dueAt: breakEnd + 10 * oneMinute, breakType: 'mini', breakNumber: 1, postponesNumber: 0, postponesOfCurrentBreak: 0 }
+}
+
 describe('scheduleOnRestart', () => {
   it('starts a full interval when there is no saved schedule', () => {
     const decision = scheduleOnRestart({ savedSchedule: null, focusLogLines: [], settings, startTime })
@@ -98,5 +116,112 @@ describe('scheduleOnRestart', () => {
     const savedSchedule = savedAt(startTime - oneMinute, { dueAt: startTime })
     const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
     expect(decision.nextBreak.dueAt).toBe(startTime + 2 * oneMinute)
+  })
+
+  describe('with a break found in the focus log', () => {
+    const closedAt = startTime - 60 * oneMinute
+
+    it.each([
+      ['idle', 'idle_start', 'idle_end', 20 * 1000],
+      ['lock', 'lock', 'unlock', 0],
+      ['suspend', 'suspend', 'resume', 0]
+    ])('starts the schedule over from the end of a 5-minute %s stretch', (_, startEvent, endEvent, idleDelay) => {
+      const stretchEnd = startTime - 5 * oneMinute
+      const focusLogLines = [
+        focusLine(stretchEnd - 5 * oneMinute + idleDelay, startEvent),
+        focusLine(stretchEnd, endEvent)
+      ]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual(freshCycleAfter(stretchEnd))
+    })
+
+    // An idle stretch starts at the last input, 20 seconds before its idle line.
+    it.each([
+      ['idle', 'idle_start', 'idle_end', 6 * oneMinute + 20 * 1000],
+      ['lock', 'lock', 'unlock', 6 * oneMinute],
+      ['suspend', 'suspend', 'resume', 6 * oneMinute]
+    ])('returns a found %s stretch for the break log, with its end and full length', (cause, startEvent, endEvent, awayMilliseconds) => {
+      const stretchEnd = startTime - 5 * oneMinute
+      const focusLogLines = [focusLine(stretchEnd - 6 * oneMinute, startEvent), focusLine(stretchEnd, endEvent)]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.awayBreak).toEqual({ endedAt: stretchEnd, awayMilliseconds, cause })
+    })
+
+    it('names the cause that began a stretch other causes joined', () => {
+      const focusLogLines = [
+        focusLine(closedAt + oneMinute, 'lock'),
+        focusLine(closedAt + 2 * oneMinute, 'suspend'),
+        focusLine(closedAt + 10 * oneMinute, 'resume'),
+        focusLine(closedAt + 11 * oneMinute, 'unlock')
+      ]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.awayBreak.cause).toBe('lock')
+    })
+
+    it('keeps the saved schedule after a stretch under the natural-break time', () => {
+      const stretchEnd = startTime - 5 * oneMinute
+      const focusLogLines = [focusLine(stretchEnd - 5 * oneMinute + 1, 'lock'), focusLine(stretchEnd, 'unlock')]
+      const savedSchedule = savedLongBreakClosedAt(closedAt)
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual({ ...savedSchedule.nextBreak, dueAt: startTime + 40 * oneMinute })
+    })
+
+    it('measures a stretch that began before Stretchly closed in full', () => {
+      const stretchEnd = closedAt + 2 * oneMinute
+      const focusLogLines = [focusLine(closedAt - 3 * oneMinute, 'lock'), focusLine(stretchEnd, 'unlock')]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.nextBreak.breakNumber).toBe(1)
+      expect(decision.nextBreak.postponesNumber).toBe(0)
+      expect(decision.awayBreak).toEqual({ endedAt: stretchEnd, awayMilliseconds: 5 * oneMinute, cause: 'lock' })
+    })
+
+    it('starts over from the last of several stretches', () => {
+      const lastStretchEnd = startTime - 3 * oneMinute
+      const focusLogLines = [
+        focusLine(closedAt + oneMinute, 'lock'),
+        focusLine(closedAt + 20 * oneMinute, 'unlock'),
+        focusLine(lastStretchEnd - 6 * oneMinute, 'suspend'),
+        focusLine(lastStretchEnd, 'resume')
+      ]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual(freshCycleAfter(lastStretchEnd))
+    })
+
+    it('counts a stretch still running at the start up to the start', () => {
+      const focusLogLines = [focusLine(startTime - 5 * oneMinute, 'lock')]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual(freshCycleAfter(startTime))
+    })
+
+    it('brings the fresh cycle\'s first break one postpone time after the start when it came due while closed', () => {
+      const focusLogLines = [focusLine(closedAt, 'lock'), focusLine(closedAt + 10 * oneMinute, 'unlock')]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toEqual({ ...freshCycleAfter(closedAt), dueAt: startTime + 2 * oneMinute })
+    })
+
+    it('keeps the saved schedule after a stretch that ended before Stretchly closed', () => {
+      const focusLogLines = [
+        focusLine(closedAt - 20 * oneMinute, 'lock'),
+        focusLine(closedAt - 10 * oneMinute, 'unlock'),
+        focusLine(closedAt + oneMinute, 'focus')
+      ]
+      const savedSchedule = savedLongBreakClosedAt(closedAt)
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines, settings, startTime })
+      expect(decision).toEqual({ nextBreak: { ...savedSchedule.nextBreak, dueAt: startTime + 40 * oneMinute }, awayBreak: null })
+    })
+
+    it('starts over with a Long break a whole cycle later when Mini breaks are off', () => {
+      const longBreaksOnly = { get: (key) => key === 'microbreak' ? false : defaultSettings[key] }
+      const stretchEnd = startTime - 5 * oneMinute
+      const focusLogLines = [focusLine(stretchEnd - 10 * oneMinute, 'lock'), focusLine(stretchEnd, 'unlock')]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings: longBreaksOnly, startTime })
+      expect(decision.nextBreak).toMatchObject({ dueAt: stretchEnd + 30 * oneMinute, breakType: 'long', postponesNumber: 0, postponesOfCurrentBreak: 0 })
+    })
+
+    it('falls back to the closed-time rule when no focus-log line falls in the closed time', () => {
+      const focusLogLines = [focusLine(closedAt - 30 * oneMinute, 'lock'), focusLine(closedAt - 20 * oneMinute, 'unlock')]
+      const decision = scheduleOnRestart({ savedSchedule: savedLongBreakClosedAt(closedAt), focusLogLines, settings, startTime })
+      expect(decision.nextBreak).toBe(null)
+    })
   })
 })

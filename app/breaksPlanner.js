@@ -5,7 +5,7 @@ import DndManager from './utils/dndManager.js'
 import AppExclusionsManager from './utils/appExclusionsManager.js'
 import GnomeSession from './utils/gnomeSession.js'
 import log from 'electron-log/main.js'
-import { settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './utils/breakTypes.js'
+import { intervalBetweenBreaks, settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './utils/breakTypes.js'
 
 // The idle time from which the natural-break monitor counts the user as away.
 const idleCountsAsAwayMilliseconds = 20000
@@ -135,7 +135,7 @@ class BreaksPlanner extends EventEmitter {
     if (this.scheduler) this.scheduler.cancel()
     const shouldBreak = this.settings.get('break')
     const shouldMicrobreak = this.settings.get('microbreak')
-    const interval = this.settings.get('microbreakInterval')
+    const interval = intervalBetweenBreaks(this.settings)
     const breakNotification = this.settings.get('breakNotification')
     const breakNotificationInterval = this.settings.get('breakNotificationInterval')
     const microbreakNotification = this.settings.get('microbreakNotification')
@@ -148,9 +148,9 @@ class BreaksPlanner extends EventEmitter {
       }
     } else if (shouldBreak && !shouldMicrobreak) {
       if (breakNotification) {
-        this.scheduler = new Scheduler(() => this.emit('startBreakNotification'), interval * (this.settings.get('breakInterval') + 1) - breakNotificationInterval, 'startBreakNotification')
+        this.scheduler = new Scheduler(() => this.emit('startBreakNotification'), interval - breakNotificationInterval, 'startBreakNotification')
       } else {
-        this.scheduler = new Scheduler(() => this.emit('startBreak'), interval * (this.settings.get('breakInterval') + 1), 'startBreak')
+        this.scheduler = new Scheduler(() => this.emit('startBreak'), interval, 'startBreak')
       }
     } else if (shouldBreak && shouldMicrobreak) {
       this.breakNumber = this.breakNumber + 1

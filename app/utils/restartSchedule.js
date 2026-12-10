@@ -1,19 +1,50 @@
-import { settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
+import { firstBreakOfFreshCycle, settingsPrefixAtCyclePosition, settingsPrefixOfBreakType } from './breakTypes.js'
+import { awaySpells } from './focusLogSummary.js'
+import { lineTime } from './logLines.js'
+
+// When the saved schedule was last written, so when Stretchly closed, as epoch milliseconds;
+// NaN when it holds no time.
+export function closedAt (savedSchedule) {
+  return Date.parse(savedSchedule?.writtenAt)
+}
 
 // Takes no clock and no file, so every restart case can be tested from plain values.
-// A nextBreak of null means a full interval from the start.
+// A nextBreak of null means a full interval from the start. awayBreak is the break found in
+// the focus log, { endedAt, awayMilliseconds, cause }, for the break log, or null.
 export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, startTime }) {
-  const writtenAtMilliseconds = Date.parse(savedSchedule?.writtenAt)
+  const writtenAtMilliseconds = closedAt(savedSchedule)
   const savedNextBreak = usableNextBreak(savedSchedule, settings)
-  if (Number.isNaN(writtenAtMilliseconds) || savedNextBreak === null) return { nextBreak: null }
+  if (Number.isNaN(writtenAtMilliseconds) || savedNextBreak === null) return { nextBreak: null, awayBreak: null }
   const closedMilliseconds = startTime - writtenAtMilliseconds
-  // focusLogLines holds only lines from the closed time; with none the log cannot say
-  // whether the user was away, so a closure as long as a natural break counts as one.
-  const focusLogCanAnswer = focusLogLines.length > 0
-  if (!focusLogCanAnswer && closedMilliseconds >= settings.get('naturalBreaksInactivityResetTime')) {
-    return { nextBreak: null }
+  const naturalBreakMilliseconds = settings.get('naturalBreaksInactivityResetTime')
+  const focusLogCanAnswer = focusLogLines.some(line =>
+    lineTime(line) >= writtenAtMilliseconds && lineTime(line) < startTime)
+  if (focusLogCanAnswer) {
+    const lastAwayStretch = awaySpells(focusLogLines, startTime)
+      .filter(spell => spell.until > writtenAtMilliseconds && spell.until - spell.from >= naturalBreakMilliseconds)
+      .at(-1)
+    if (lastAwayStretch) {
+      const nextBreak = freshCycleAfter(settings, lastAwayStretch.until)
+      return {
+        nextBreak: nextBreak && { ...nextBreak, dueAt: dueAtAfterRestart(nextBreak, settings, startTime) },
+        awayBreak: { endedAt: lastAwayStretch.until, awayMilliseconds: lastAwayStretch.until - lastAwayStretch.from, cause: lastAwayStretch.cause }
+      }
+    }
+  } else if (closedMilliseconds >= naturalBreakMilliseconds) {
+    // With no line in the closed time the log cannot say whether the user was away, so a
+    // closure as long as a natural break counts as one.
+    return { nextBreak: null, awayBreak: null }
   }
-  return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) } }
+  return { nextBreak: { ...savedNextBreak, dueAt: dueAtAfterRestart(savedNextBreak, settings, startTime) }, awayBreak: null }
+}
+
+// The first break of a fresh cycle after a break ending at breakEnd, no postpones used; null
+// when both kinds are switched off.
+function freshCycleAfter (settings, breakEnd) {
+  const firstBreak = firstBreakOfFreshCycle(settings)
+  if (firstBreak === null) return null
+  const { breakType, breakNumber, interval } = firstBreak
+  return { dueAt: breakEnd + interval, breakType, breakNumber, postponesNumber: 0, postponesOfCurrentBreak: 0 }
 }
 
 // A break that came due while closed waits one postpone time of its kind, so a start never

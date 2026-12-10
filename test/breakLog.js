@@ -250,6 +250,17 @@ describe('breakLog', () => {
     ])
   })
 
+  it('writes a break found in the focus log at its end, before the start line of the run that found it', async () => {
+    await writeFile(logFilePath, '{"time":"2026-10-20T08:50:00.000+02:00","event":"quit","minutes_to_next_break":5}\n')
+    const breakLog = new BreakLog(logFilePath)
+    breakLog.recordFoundAwayBreak({ endedAt: Date.parse('2026-10-20T07:05:00.000Z'), awayMilliseconds: 620400, cause: 'idle' })
+    breakLog.recordStart()
+    expect((await readLogLines()).slice(1)).toEqual([
+      { time: '2026-10-20T09:05:00.000+02:00', event: 'away_break', away_seconds: 620, cause: 'idle', found_on_restart: true },
+      { time: '2026-10-20T09:15:02.042+02:00', event: 'start', previous_run_ended_cleanly: true }
+    ])
+  })
+
   it('stamps the UTC offset in force, which changes with daylight saving time', async () => {
     vi.setSystemTime(new Date('2026-01-20T07:15:02.042Z'))
     new BreakLog(logFilePath).recordStart()
