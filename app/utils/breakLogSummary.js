@@ -65,9 +65,20 @@ function startOfToday () {
   return midnight.getTime()
 }
 
+// How long today has run, from the task-hours day result, with the break counts; without a
+// Start, typed or the log's first input, only the counts.
+function dayLineText (day, breakCounts) {
+  if (day === null || day.daySoFar === null) return `Today: ${breakCounts}`
+  const since = day.start ?? `${day.estimated.start} (first input)`
+  const { spanDuration, withoutBreaksDuration } = day.daySoFar
+  return `Today since ${since}: ${spanDuration} · ${withoutBreaksDuration} without breaks >= 30min · ${breakCounts}`
+}
+
 // The counts read every line since local midnight, so a restart of stretchly keeps them.
-// focusLogPath defaults to the focus-log extension's own log.
-export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt = null }) {
+// focusLogPath defaults to the focus-log extension's own log. day is the task-hours day
+// result for today, or null when it could not be read. warning is null unless the focus log
+// is missing or stale.
+export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt = null, day = null }) {
   const lines = parsedLines(logFilePath)
   const sinceWorkOrBreak = timeSinceWorkOrBreak(lines, workStartedAt)
   const midnight = startOfToday()
@@ -78,11 +89,10 @@ export function longBreakWindowText ({ logFilePath, focusLogPath, workStartedAt 
   const headline = sinceWorkOrBreak === null ? '' : sinceLastBreakText(sinceWorkOrBreak)
   // Staleness counts from the headline's point too: a restart starts no new stretch of
   // work, and the focus log writes nothing at a restart unless the focus changes.
-  const usage = todaysFocusUsage({
+  const { warning = null } = todaysFocusUsage({
     focusLogPath, midnight, lastBreakEnded: sinceWorkOrBreak === null ? null : sinceWorkOrBreak.since
   })
-  if (usage.warning) return { headline, todayLine: `Today: ${breakCounts}`, usage: { warning: usage.warning } }
-  return { headline, todayLine: `Today: ${usage.activeTime} active · ${breakCounts}`, usage: { entries: usage.entries } }
+  return { headline, dayLine: dayLineText(day, breakCounts), warning }
 }
 
 // secondsText is stretchly's own lead-time text, kept when the lead time is not whole minutes.

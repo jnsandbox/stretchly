@@ -747,6 +747,16 @@ function workStartedToday () {
   }
 }
 
+// A broken task-hours file must not keep a break from showing, so the day line then gives only the break counts.
+function todaysTaskHours () {
+  try {
+    return taskHours.dayResult()
+  } catch (error) {
+    log.warn(`Stretchly: cannot read today's task hours: ${error.message}`)
+    return null
+  }
+}
+
 function startBreakNotification () {
   const leadMilliseconds = settings.get('breakNotificationInterval')
   showNotification(longBreakWarning({
@@ -970,8 +980,8 @@ function startBreak ({ startedEarly = false } = {}) {
   breakWins = []
   breakLog.noteBreakShown({ breakType: 'long', startedEarly })
 
-  const { headline, todayLine, usage } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday() })
-  const windowText = [headline, todayLine]
+  const { headline, dayLine, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), day: todaysTaskHours() })
+  const windowText = [headline, dayLine]
   const idea = nextIdea ? (nextIdea.map((val, index) => val || windowText[index])) : windowText
   nextIdea = null
 
@@ -1006,7 +1016,7 @@ function startBreak ({ startedEarly = false } = {}) {
     }
     return [idea, startTime, breakDuration, strictMode,
       postponable, postponableDurationPercent,
-      calculateBackgroundColor(settings.get('mainColor')), danger, settings.get('breakHealthMode'), usage]
+      calculateBackgroundColor(settings.get('mainColor')), danger, settings.get('breakHealthMode'), warning]
   })
 
   const contentDisplayId = displayManager.getContentDisplayId()

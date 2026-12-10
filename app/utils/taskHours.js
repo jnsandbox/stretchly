@@ -481,7 +481,9 @@ export default class TaskHours {
     const secondsPerTask = new Map()
     const workingSecondsPerTask = new Map()
     let noTaskSeconds = 0
+    let focusSeconds = 0
     const addTime = (task, interval) => {
+      focusSeconds += (interval.until - interval.from) / 1000
       if (task === null) noTaskSeconds += (interval.until - interval.from) / 1000
       addSeconds(secondsPerTask, task, (interval.until - interval.from) / 1000)
       addSeconds(workingSecondsPerTask, task, intervalsSeconds(clipped(working, interval)))
@@ -527,7 +529,7 @@ export default class TaskHours {
     // The view never steps past today.
     const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
     const usageWarning = entries.length === 0 ? `No window data ${isToday ? 'today' : 'on this day'}. ${extensionQuestion}` : null
-    return { date, isToday, previousDate, nextDate, start, end, estimated, firstInput, leftOut, breaks, dayTotal, daySoFar, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds), noTaskSeconds, noTaskDuration: durationText(noTaskSeconds) }
+    return { date, isToday, previousDate, nextDate, start, end, estimated, firstInput, leftOut, breaks, dayTotal, daySoFar, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds), noTaskSeconds, noTaskDuration: durationText(noTaskSeconds), focusSeconds, focusDuration: durationText(focusSeconds) }
   }
 
   // A meeting listened to is booked in full, so idle time stays in a call and only a lock

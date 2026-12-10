@@ -1,52 +1,28 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
-import { drawDayTotal, drawStart, drawTaskTotals, taskHoursActions } from './utils/taskHoursWidgets.js'
+import { cell, drawBreakTaskTable, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
-// Window titles are shown as text, never as markup.
-function showUsage (usageElement, usage) {
-  if (!usage) return
-  if (usage.warning) {
-    usageElement.classList.add('warning')
-    usageElement.textContent = usage.warning
+// When the focus log is missing or stale, its warning takes the task table's place. When
+// the task-hours file cannot be read, the window says so and leaves the table out.
+async function showTaskTable (warning) {
+  document.querySelector('.break-task-hours').classList.remove('hidden')
+  const table = document.querySelector('.break-task-table')
+  if (warning) {
+    table.replaceChildren(cell(warning, 'empty'))
     return
   }
-  for (const entry of usage.entries) {
-    appendUsageRow(usageElement, entry, false)
-    for (const part of entry.parts || []) appendUsageRow(usageElement, part, true)
-  }
-}
-
-// When the task-hours file cannot be read, the window leaves Start and the task totals out.
-async function showTaskHours () {
   const actions = taskHoursActions({
     errorElement: document.querySelector('.break-task-hours-error'),
-    draw: (result) => {
-      document.querySelector('.break-task-hours').classList.remove('hidden')
-      drawStart(document.querySelector('.break-start'), result, actions, { typing: false })
-      drawTaskTotals(document.querySelector('.break-task-totals'), result, actions, { editable: false })
-      drawDayTotal(document.querySelector('.break-day-total'), result, { withParts: false })
-    }
+    draw: (result) => drawBreakTaskTable(table, result)
   })
   await actions.redraw()
 }
 
-function appendUsageRow (usageElement, { name, duration }, isPart) {
-  const nameElement = document.createElement('span')
-  nameElement.textContent = name
-  const durationElement = document.createElement('span')
-  durationElement.textContent = duration
-  if (isPart) {
-    nameElement.classList.add('break-usage-part')
-    durationElement.classList.add('break-usage-part')
-  }
-  usageElement.append(nameElement, durationElement)
-}
-
 window.onload = async (event) => {
   const [idea, started, duration, strictMode, postpone,
-    postponePercent, backgroundColor, danger, breakHealthMode, usage] = await window.breaks.sendBreakData()
+    postponePercent, backgroundColor, danger, breakHealthMode, warning] = await window.breaks.sendBreakData()
 
   document.ondragover = event =>
     event.preventDefault()
@@ -75,8 +51,7 @@ window.onload = async (event) => {
   document.querySelector('.break-idea').innerHTML = window.breaks.sanitizeIdea(idea[0])
   document.querySelector('.break-text').innerHTML = window.breaks.sanitizeIdea(idea[1])
 
-  await showTaskHours()
-  showUsage(document.querySelector('.break-usage'), usage)
+  await showTaskTable(warning)
 
   document.querySelectorAll('.break-idea a, .break-text a').forEach(a => {
     a.onclick = (event) => {
