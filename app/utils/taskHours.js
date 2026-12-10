@@ -104,6 +104,8 @@ function stretchInterval (stretch) {
   return { from: stretch.startTime, until: stretch.startTime + stretch.seconds * 1000 }
 }
 
+const minimumCallSeconds = 60
+
 // Jitsi room names are case-insensitive, and a room shows as its lowercase address while
 // its page loads.
 function callIdentity (room) {
@@ -573,6 +575,8 @@ export default class TaskHours {
     const secondsPerCall = new Map()
     for (const call of [...calls].sort((first, second) => second.bookedFrom - first.bookedFrom)) {
       const segments = workingIntervals(call.bookedFrom, call.bookedUntil, [...claimed, ...lockedOrSuspended])
+      // A room name half typed into the address bar shows for seconds; an edited call stays so its edit can be undone.
+      if (!call.edited && intervalsSeconds(segments) < minimumCallSeconds) continue
       claimed.push({ from: call.bookedFrom, until: call.bookedUntil })
       secondsPerCall.set(call.identity, intervalsSeconds(segments))
       callSegments.push(...segments.map(segment => ({ ...segment, task: call.task })))
@@ -580,7 +584,7 @@ export default class TaskHours {
     return {
       callIntervals: claimed,
       callSegments: callSegments.sort((first, second) => first.from - second.from),
-      calls: calls.map(call => {
+      calls: calls.filter(call => secondsPerCall.has(call.identity)).map(call => {
         const seconds = secondsPerCall.get(call.identity)
         return {
           name: call.name,

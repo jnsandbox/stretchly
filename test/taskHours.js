@@ -1169,6 +1169,25 @@ describe('the task-hours calls', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3300, Tooling: 3000 })
   })
 
+  it('proposes no call shorter than a minute, so a room name half typed into the address bar books nothing', async () => {
+    const address = (room, line) => (clock, windowId, appId) => line(clock, windowId, appId, `jitsi.example.com/${room} - Brave`)
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'brai', address('brai', focus)),
+      jitsi('09:00:40', 1, 'brainstorm', address('brainstorm', retitle)),
+      jitsi('09:01:00', 1, 'Brainstorm', retitle),
+      vsCode('10:00:00'),
+      event('10:30:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '10:30' })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([{ name: 'Brainstorm', start: '09:00', end: '10:00', seconds: 3560 }])
+    expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3600, Tooling: 1800 })
+  })
+
   it('reads an earlier day\'s calls from that day\'s lines only, ending a call still open at its midnight', async () => {
     const earlierDate = '2026-10-18'
     await writeFocusLog([
