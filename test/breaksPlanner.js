@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import Store from 'electron-store'
 import BreaksPlanner from '../app/breaksPlanner'
 import defaultSettings from '../app/utils/defaultSettings'
+import { scheduleOnRestart } from '../app/utils/restartSchedule.js'
 
 describe('breaksPlanner', () => {
   let settingsFolder = null
@@ -297,6 +298,91 @@ describe('breaksPlanner', () => {
       breaksPlanner.dndManager.stop()
     })
   })
+
+  describe('a schedule saved and loaded again', () => {
+    const oneMinute = 60 * 1000
+
+    // A planner started from what this one saved, as a quick restart would start it.
+    function plannerLoadedFrom (savedPlanner) {
+      const savedSchedule = JSON.parse(JSON.stringify(savedPlanner.savedSchedule()))
+      const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings: savedPlanner.settings, startTime: Date.now() })
+      const loadedPlanner = new BreaksPlanner(savedPlanner.settings)
+      loadedPlanner.restoreNextBreak(decision.nextBreak)
+      return loadedPlanner
+    }
+
+    function nextBreakOf (planner) {
+      return {
+        timeToNextBreak: planner.timeToNextBreak,
+        plannedBreakType: planner.plannedBreakType,
+        postponesNumber: planner.postponesNumber,
+        postponesOfCurrentBreak: planner.postponesOfCurrentBreak
+      }
+    }
+
+    it('gives the same next break, kind and postpones', () => {
+      vi.advanceTimersByTime(3 * oneMinute)
+      breaksPlanner.postponeCurrentBreak()
+      const loadedPlanner = plannerLoadedFrom(breaksPlanner)
+      expect(nextBreakOf(loadedPlanner)).toEqual(nextBreakOf(breaksPlanner))
+      expect(loadedPlanner.postponesNumber).toBe(1)
+      loadedPlanner.clear()
+    })
+
+    it('gives the same Long break and keeps its place in the mini/Long cycle', () => {
+      breaksPlanner.nextBreak()
+      breaksPlanner.nextBreak()
+      expect(breaksPlanner.plannedBreakType).toBe('long')
+      const loadedPlanner = plannerLoadedFrom(breaksPlanner)
+      expect(nextBreakOf(loadedPlanner)).toEqual(nextBreakOf(breaksPlanner))
+      loadedPlanner.nextBreak()
+      expect(loadedPlanner.plannedBreakType).toBe('mini')
+      loadedPlanner.clear()
+    })
+
+    it('warns before the loaded break and starts it when it is due', () => {
+      vi.advanceTimersByTime(3 * oneMinute)
+      const loadedPlanner = plannerLoadedFrom(breaksPlanner)
+      const breakEvents = []
+      loadedPlanner.on('startMicrobreakNotification', () => {
+        breakEvents.push(['warning', Date.now()])
+        loadedPlanner.nextBreakAfterNotification()
+      })
+      loadedPlanner.on('startMicrobreak', () => breakEvents.push(['mini', Date.now()]))
+      const dueAt = Date.now() + 7 * oneMinute
+      vi.advanceTimersByTime(7 * oneMinute)
+      expect(breakEvents).toEqual([
+        ['warning', dueAt - loadedPlanner.settings.get('microbreakNotificationInterval')],
+        ['mini', dueAt]
+      ])
+      loadedPlanner.clear()
+    })
+
+    it('saves a break showing at quit as due at once, with its postpones', () => {
+      breaksPlanner.postponeCurrentBreak()
+      breaksPlanner.skipToMicrobreak()
+      breaksPlanner.emit('microbreakStarted', false)
+      const savedNextBreak = breaksPlanner.savedSchedule().nextBreak
+      expect(Date.parse(savedNextBreak.dueAt)).toBe(Date.now())
+      expect(savedNextBreak.breakType).toBe('mini')
+      expect(savedNextBreak.postponesNumber).toBe(1)
+    })
+
+    it('saves no next break while none is planned', () => {
+      breaksPlanner.pause(oneMinute)
+      expect(breaksPlanner.savedSchedule().nextBreak).toBe(null)
+    })
+
+    it('reports each change to the schedule, so it can be saved', () => {
+      const changes = []
+      breaksPlanner.on('scheduleChanged', () => changes.push(breaksPlanner.plannedBreakType))
+      breaksPlanner.postponeCurrentBreak()
+      breaksPlanner.skipToBreak()
+      breaksPlanner.clear()
+      expect(changes).toEqual(['mini', 'long', null])
+    })
+  })
+
   describe('a break started early and then postponed', () => {
     const oneMinute = 60 * 1000
     let startedAt = null
