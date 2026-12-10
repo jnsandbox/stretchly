@@ -54,11 +54,20 @@ describe('Start field in Tasks and time', () => {
     vi.unstubAllGlobals()
   })
 
-  function drawnStart (result) {
+  const quietActions = { change: async (action) => action(), redraw: async () => true, confirmSaved: () => {} }
+
+  function drawnStart (result, actions = quietActions) {
     const container = document.createElement('div')
-    const actions = { change: async (action) => action(), redraw: async () => true, confirmSaved: () => {} }
+    document.body.replaceChildren(container)
     drawStart(container, result, actions)
     return container
+  }
+
+  // What a browser does on a press: mousedown moves focus to the button unless prevented, then click.
+  function pressAsABrowser (button) {
+    const mousedown = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    if (button.dispatchEvent(mousedown)) button.focus()
+    button.click()
   }
 
   const todayWithoutStart = { date: '2026-12-10', start: null, firstInput: '08:01', estimated: { start: '08:01', end: '12:00' } }
@@ -70,17 +79,24 @@ describe('Start field in Tasks and time', () => {
 
   it('stores the first input as Start through the same save and redraw as a typed Start', async () => {
     window.taskHours = { setStart: vi.fn(async () => {}) }
-    const container = document.createElement('div')
     const redraws = []
-    const actions = {
-      change: async (action) => { await action(); redraws.push('after save') },
-      redraw: async () => true,
-      confirmSaved: () => {}
-    }
-    drawStart(container, todayWithoutStart, actions)
-    container.querySelector('button').click()
+    const actions = { ...quietActions, change: async (action) => { await action(); redraws.push('after save') } }
+    drawnStart(todayWithoutStart, actions).querySelector('button').click()
     await vi.waitFor(() => expect(redraws).toEqual(['after save']))
     expect(window.taskHours.setStart).toHaveBeenCalledWith({ date: '2026-12-10', start: '08:01' })
+  })
+
+  it('stores only the first input when pressed with half a time typed in Start', async () => {
+    window.taskHours = { setStart: vi.fn(async () => {}) }
+    const container = drawnStart(todayWithoutStart)
+    const field = container.querySelector('input')
+    field.focus()
+    field.value = '8'
+    pressAsABrowser(container.querySelector('button'))
+    // The redraw removes the field, which blurs it.
+    field.blur()
+    await vi.waitFor(() => expect(window.taskHours.setStart).toHaveBeenCalled())
+    expect(window.taskHours.setStart.mock.calls).toEqual([[{ date: '2026-12-10', start: '08:01' }]])
   })
 
   it('offers no button once Start is typed', () => {

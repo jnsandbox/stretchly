@@ -74,13 +74,14 @@ export function drawStart (container, result, actions) {
     ? `first input ${result.estimated.start}, estimated until Start is typed`
     : result.firstInput === null ? null : `first input ${result.firstInput}`
   const store = (typed) => window.taskHours.setStart({ date: result.date, start: typed })
-  let useEstimate = null
-  if (result.estimated.start !== null) {
-    useEstimate = document.createElement('button')
-    useEstimate.textContent = `Use ${result.estimated.start}`
-    useEstimate.onclick = () => actions.change(() => store(result.estimated.start))
+  const estimatedStart = result.estimated.start
+  let useEstimateButton = null
+  if (estimatedStart !== null) {
+    useEstimateButton = document.createElement('button')
+    useEstimateButton.textContent = `Use ${estimatedStart}`
+    useEstimateButton.onclick = () => actions.change(() => store(estimatedStart))
   }
-  drawTimeOfDay(container, actions, { label: 'Start', value: result.start, hint, store, beside: useEstimate })
+  drawTimeOfDay(container, actions, { label: 'Start', value: result.start, hint, store, button: useEstimateButton })
 }
 
 export function drawEnd (container, result, actions) {
@@ -92,7 +93,7 @@ export function drawEnd (container, result, actions) {
   })
 }
 
-function drawTimeOfDay (container, actions, { label, value, hint, store, beside = null }) {
+function drawTimeOfDay (container, actions, { label, value, hint, store, button = null }) {
   container.replaceChildren()
   const field = document.createElement('input')
   field.type = 'text'
@@ -119,7 +120,12 @@ function drawTimeOfDay (container, actions, { label, value, hint, store, beside 
   }
   field.onblur = save
   container.append(cell(label, 'label'), field)
-  if (beside !== null) container.append(beside)
+  if (button !== null) {
+    // The press keeps focus in the field and finishes it, so half a typed time is not saved over the button's.
+    button.onmousedown = (event) => event.preventDefault()
+    button.addEventListener('click', () => { finished = true }, { capture: true })
+    container.append(button)
+  }
   if (hint !== null) container.append(cell(hint, 'hint'))
 }
 
