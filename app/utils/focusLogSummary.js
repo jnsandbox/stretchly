@@ -41,6 +41,11 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+const terminalAppId = 'org.gnome.Terminal.desktop'
+// A terminal's title follows its working folder or running command, so its windows are
+// told apart by window, and only one used for a while is worth a task of its own.
+const shortestListedTerminalWindowSeconds = 5 * 60
+const otherWindowsName = 'other windows'
 // The entry gathering Brave pages too short to be entries, and its line for pages too short to list.
 export const otherTabsEntryName = 'Brave · other tabs'
 const shorterTabsName = 'shorter tabs'
@@ -305,11 +310,14 @@ function jitsiRoom (pageTitle) {
   return null
 }
 
-// The part of a known Brave site a window shows, such as a Mattermost chat, with the name
-// of the line its site gathers unlisted parts on; null for any other window.
+// A part's key is what its choice is stored under. A part a window shows is given by its
+// key and the key of the line its entry gathers unlisted parts on.
+
+// The part of a known Brave site a window shows, such as a Mattermost chat, keyed by its
+// name; null for any other window.
 export function sitePart (focusedWindow) {
   const shown = braveSitePage(focusedWindow)
-  return shown ? { name: shown.site.partOf(shown.pageTitle), restName: shown.site.restName } : null
+  return shown ? { key: shown.site.partOf(shown.pageTitle), restKey: shown.site.restName } : null
 }
 
 // The known Brave site a window shows, with its page title, or null for any other window.
@@ -321,10 +329,47 @@ function braveSitePage (focusedWindow) {
 }
 
 // The page a Brave window outside the known sites shows, as a part of `Brave · other tabs`
-// with that entry's line for unlisted pages; null for any other window.
+// keyed by its title; null for any other window.
 export function tabPart (focusedWindow) {
   if (focusedWindow.appId !== braveAppId || braveSitePage(focusedWindow)) return null
-  return { name: bravePageTitle(focusedWindow.title), restName: shorterTabsName }
+  return { key: bravePageTitle(focusedWindow.title), restKey: shorterTabsName }
+}
+
+// A terminal window as a part, keyed by the window so its choice holds while its title
+// changes; null for any other window.
+export function terminalWindowPart (focusedWindow) {
+  if (focusedWindow.appId !== terminalAppId) return null
+  return { key: terminalWindowKey(focusedWindow.windowId), restKey: otherWindowsName }
+}
+
+function terminalWindowKey (windowId) {
+  return `window ${windowId}`
+}
+
+// Each terminal window of 5 minutes or more as a part named by the title it had longest,
+// numbered when windows share one, then the rest on one line. With none that long the total
+// stands alone.
+function terminalWindowParts (terminalWindows, totalSeconds) {
+  const listed = [...terminalWindows]
+    .filter(([, terminalWindow]) => terminalWindow.seconds >= shortestListedTerminalWindowSeconds)
+    .map(([windowId, { seconds, secondsPerTitle }]) => {
+      let longestTitle = null
+      for (const [title, titleSeconds] of secondsPerTitle) {
+        if (longestTitle === null || titleSeconds > secondsPerTitle.get(longestTitle)) longestTitle = title
+      }
+      return { key: terminalWindowKey(windowId), title: longestTitle, seconds }
+    })
+  if (listed.length === 0) return []
+  // In order of first focus, so the first window with a title keeps it plain.
+  const windowsPerTitle = new Map()
+  const parts = listed.map(({ key, title, seconds }) => {
+    const sameTitleCount = (windowsPerTitle.get(title) || 0) + 1
+    windowsPerTitle.set(title, sameTitleCount)
+    return { name: sameTitleCount === 1 ? title : `${title} (${sameTitleCount})`, key, seconds }
+  }).sort((first, second) => second.seconds - first.seconds)
+  const restSeconds = totalSeconds - parts.reduce((total, part) => total + part.seconds, 0)
+  if (restSeconds >= shortestListedSeconds) parts.push({ name: otherWindowsName, key: otherWindowsName, seconds: restSeconds })
+  return parts
 }
 
 function braveSiteEntryName (site) {
@@ -377,6 +422,7 @@ function rankedUsage (windows) {
   const secondsPerEntry = new Map()
   const secondsPerTab = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
+  const terminalWindowsPerEntry = new Map()
   const names = usageEntryNames(windows)
   windows.forEach((focusedWindow, index) => {
     const name = names[index]
@@ -387,28 +433,37 @@ function rankedUsage (windows) {
       addSeconds(sitePartSecondsByName, site.partOf(bravePageTitle(focusedWindow.title)), focusedWindow.seconds)
     } else if (name === otherTabsEntryName) {
       addSeconds(secondsPerTab, bravePageTitle(focusedWindow.title), focusedWindow.seconds)
+    } else if (focusedWindow.appId === terminalAppId) {
+      if (!terminalWindowsPerEntry.has(name)) terminalWindowsPerEntry.set(name, new Map())
+      const terminalWindows = terminalWindowsPerEntry.get(name)
+      const terminalWindow = terminalWindows.get(focusedWindow.windowId) || { seconds: 0, secondsPerTitle: new Map() }
+      terminalWindow.seconds += focusedWindow.seconds
+      addSeconds(terminalWindow.secondsPerTitle, focusedWindow.title || '', focusedWindow.seconds)
+      terminalWindows.set(focusedWindow.windowId, terminalWindow)
     }
     addSeconds(secondsPerEntry, name, focusedWindow.seconds)
   })
   return [...secondsPerEntry].map(([name, seconds]) => {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-    const parts = name === otherTabsEntryName
-      ? listedParts(shorterTabsName, secondsPerTab, seconds)
-      : site ? listedParts(site.restName, secondsPerSitePart.get(name), seconds) : []
-    return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
+    const [partsOf, parts] = name === otherTabsEntryName
+      ? ['other tabs', listedParts(shorterTabsName, secondsPerTab, seconds)]
+      : site
+        ? ['site', listedParts(site.restName, secondsPerSitePart.get(name), seconds)]
+        : ['terminal', terminalWindowsPerEntry.has(name) ? terminalWindowParts(terminalWindowsPerEntry.get(name), seconds) : []]
+    return parts.length > 0 ? { name, seconds, partsOf, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's or other tabs' parts of `shortestListedSeconds` or more, then the rest on one
-// line. With none that long the total stands alone.
+// A site's or other tabs' parts of `shortestListedSeconds` or more, each keyed by its name,
+// then the rest on one line. With none that long the total stands alone.
 function listedParts (restName, secondsPerPart, totalSeconds) {
   const listed = [...secondsPerPart]
     .filter(([name, seconds]) => name !== null && seconds >= shortestListedSeconds)
-    .map(([name, seconds]) => ({ name, seconds }))
+    .map(([name, seconds]) => ({ name, key: name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
   const restSeconds = totalSeconds - listed.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= shortestListedSeconds) listed.push({ name: restName, seconds: restSeconds })
+  if (restSeconds >= shortestListedSeconds) listed.push({ name: restName, key: restName, seconds: restSeconds })
   return listed
 }
 

@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, extensionQuestion, firstInputClock, focusStretches,
-  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart,
-  shortestListedSeconds, tabPart, usageEntryNames, vsCodeAppIds, vsCodeTab
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart,
+  shortestListedSeconds, tabPart, terminalWindowPart, usageEntryNames, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -70,7 +70,7 @@ function secondsPerChatPerEntry (stretches, entryNames, chatTitles) {
   return chatsPerEntry
 }
 
-// The task picked for the listed chat, site part or page a stretch belongs to, else for its
+// The task picked for the listed chat, site part, page or terminal window a stretch belongs to, else for its
 // entry. An entry under Other takes its own task, else Other's, and none of its chats or
 // parts; one too short to show on Other's rows takes Other's.
 function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
@@ -86,9 +86,9 @@ function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
   if (entry.chats && chatTitle !== null) {
     chatOrPart = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
   } else if (entry.parts) {
-    const part = sitePart(stretch) || tabPart(stretch)
+    const part = sitePart(stretch) || tabPart(stretch) || terminalWindowPart(stretch)
     // Parts too short to list are gathered on the entry's rest line.
-    chatOrPart = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
+    chatOrPart = entry.parts.find(listed => listed.key === part.key) || entry.parts.find(listed => listed.key === part.restKey)
   }
   return chatOrPart && chatOrPart.task !== null ? chatOrPart.task : entry.task
 }
@@ -410,13 +410,13 @@ export default class TaskHours {
     const chatTitles = chatPerStretch(stretches, entryNames)
     const chatsPerEntry = secondsPerChatPerEntry(stretches, entryNames, chatTitles)
 
-    const entries = listedEntries(stretches).map(({ name, seconds, parts, children }) => {
+    const entries = listedEntries(stretches).map(({ name, seconds, partsOf, parts, children }) => {
       const entryAssignment = assignments[name] || emptyAssignment()
       const entry = { name, seconds, duration: durationText(seconds), task: entryAssignment.task }
       if (children) {
         entry.children = children
           .filter(child => child.seconds >= shortestListedSeconds)
-          .map(child => ({ ...child, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
+          .map(child => ({ ...child, key: child.name, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
         // What an entry under Other without a task of its own follows.
         if (entry.children.length > 0) entry.childrenFollow = 'Other'
         return entry
@@ -424,11 +424,12 @@ export default class TaskHours {
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= shortestListedSeconds)
         .sort((first, second) => second.seconds - first.seconds)
-      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
-      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
-      // What a chat, part or page without a task of its own follows.
+      // A chat is assigned by its title, which `assign` keys like the chat itself.
+      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask({ ...chat, key: chat.name }, entryAssignment.chats, chatIdentity(chat.name)))
+      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.key))
+      // What a chat, part, page or terminal window without a task of its own follows.
       if (entry.chats) entry.childrenFollow = 'workspace'
-      else if (entry.parts) entry.childrenFollow = name === otherTabsEntryName ? 'other tabs' : 'site'
+      else if (entry.parts) entry.childrenFollow = partsOf
       return entry
     })
 
@@ -733,8 +734,9 @@ function setOrClearInDay (day, mapName, name, value) {
   if (Object.keys(values).length === 0) delete day[mapName]
 }
 
-function childWithTask ({ name, seconds }, choices, choiceKey) {
-  return { name, seconds, duration: durationText(seconds), task: choices[choiceKey] ?? null }
+// `key` is what the windows pass to `assign` for the child; `storedKey` is what its choice is stored under.
+function childWithTask ({ name, key, seconds }, choices, storedKey) {
+  return { name, key, seconds, duration: durationText(seconds), task: choices[storedKey] ?? null }
 }
 
 function addSeconds (secondsPerTask, task, seconds) {

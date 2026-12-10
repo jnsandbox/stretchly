@@ -107,7 +107,7 @@ describe('the task-hours day result', () => {
     module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
 
     const result = module.dayResult()
-    expect(entryNamed(result, workspaceEntry).chats).toEqual([
+    expect(entryNamed(result, workspaceEntry).chats).toMatchObject([
       { name: 'Active learning sampl…', seconds: 1800, duration: '30m', task: analysis.id }
     ])
     expect(focusSecondsPerTask(result)).toEqual({ 'Active learning analysis': 1800, Tooling: 1800 })
@@ -119,7 +119,7 @@ describe('the task-hours day result', () => {
       retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampler for drones`),
       event('08:20:00', 'lock')
     ])
-    expect(entryNamed(taskHours().dayResult(), workspaceEntry).chats).toEqual([
+    expect(entryNamed(taskHours().dayResult(), workspaceEntry).chats).toMatchObject([
       { name: 'Active learning sampler f…', seconds: 1200, duration: '20m', task: null }
     ])
   })
@@ -139,13 +139,13 @@ describe('the task-hours day result', () => {
     await logWithChat(cutOffTitle)
     module.assign({ date, entry: workspaceEntry, chat: cutOffTitle, task: analysis.id })
     await logWithChat(fullTitle)
-    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toMatchObject([
       { name: fullTitle, seconds: 1200, duration: '20m', task: analysis.id }
     ])
 
     module.assign({ date, entry: workspaceEntry, chat: fullTitle, task: tooling.id })
     await logWithChat(cutOffTitle)
-    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toMatchObject([
       { name: cutOffTitle, seconds: 1200, duration: '20m', task: tooling.id }
     ])
   })
@@ -236,6 +236,61 @@ describe('the task-hours day result', () => {
       ]
     })
     expect(focusSecondsPerTask(result)).toEqual({ Research: 300, Tooling: 310 })
+  })
+
+  it('lists terminal windows of 5 minutes or more by their longest-held title and books one to its own task, the other windows to the entry\'s', async () => {
+    const terminalLines = [
+      focus('08:00:00', 7, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/notes'),
+      retitle('08:04:00', 7, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/stretchly'),
+      focus('08:10:00', 8, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/notes'),
+      focus('08:13:00', 9, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/stretchly')
+    ]
+    await writeFocusLog([...terminalLines, event('08:19:00', 'lock')])
+    const module = taskHours()
+    const tooling = module.addTask({ description: 'Tooling' })
+    const design = module.addTask({ description: 'Design' })
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+
+    const before = entryNamed(module.dayResult(), 'Terminal')
+    // Two windows with one title stay two rows, told apart by name.
+    expect(before).toMatchObject({
+      seconds: 1140,
+      task: tooling.id,
+      childrenFollow: 'terminal',
+      parts: [
+        { name: 'jelmer@orin1: ~/stretchly', seconds: 600, task: null },
+        { name: 'jelmer@orin1: ~/stretchly (2)', seconds: 360, task: null },
+        { name: 'other windows', seconds: 180, task: null }
+      ]
+    })
+    module.assign({ date, entry: 'Terminal', part: before.parts[1].key, task: design.id })
+
+    // The second window's longest-held title changes as it runs on; its choice stays with it.
+    await writeFocusLog([
+      ...terminalLines,
+      retitle('08:19:00', 9, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/thesis'),
+      event('08:29:00', 'lock')
+    ])
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Terminal').parts).toMatchObject([
+      { name: 'jelmer@orin1: ~/thesis', seconds: 960, task: design.id },
+      { name: 'jelmer@orin1: ~/stretchly', seconds: 600, task: null },
+      { name: 'other windows', seconds: 180, task: null }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ Tooling: 780, Design: 960 })
+  })
+
+  it('keeps the Terminal entry a plain row while no window has 5 minutes of focus', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 7, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/notes'),
+      focus('08:04:00', 8, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/stretchly'),
+      focus('08:08:00', 9, 'org.gnome.Terminal.desktop', 'jelmer@orin1: ~/thesis'),
+      event('08:12:00', 'lock')
+    ])
+    const terminal = entryNamed(taskHours().dayResult(), 'Terminal')
+    expect(terminal.seconds).toBe(720)
+    expect(terminal.parts).toBeUndefined()
   })
 
   it('lists the entries under Other from a minute, each booked to its own task and otherwise to Other\'s task', async () => {
