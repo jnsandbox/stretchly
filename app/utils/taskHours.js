@@ -527,7 +527,7 @@ export default class TaskHours {
     // The view never steps past today.
     const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
     const usageWarning = entries.length === 0 ? `No window data ${isToday ? 'today' : 'on this day'}. ${extensionQuestion}` : null
-    return { date, isToday, previousDate, nextDate, start, end, estimated, firstInput, leftOut, breaks, dayTotal, daySoFar, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds), noTaskSeconds, noTaskDuration: durationText(noTaskSeconds) }
+    return { date, isToday, previousDate, nextDate, start, end, estimated, firstInput, leftOut, breaks, dayTotal, daySoFar, entries, usageWarning, calls, tasks, earlierDescriptions: earlierDescriptions(stored, date), notWorkSeconds, notWorkDuration: durationText(notWorkSeconds), noTaskSeconds, noTaskDuration: durationText(noTaskSeconds) }
   }
 
   // A meeting listened to is booked in full, so idle time stays in a call and only a lock
@@ -673,6 +673,14 @@ function setOrClear (choices, name, task) {
   } else {
     choices[name] = task
   }
+}
+
+// What the Add task field suggests, so recurring work keeps one wording; a description counts
+// as used on the latest day before `date` that has it.
+function earlierDescriptions (stored, date) {
+  const earlierDates = Object.keys(stored.days).filter(day => day < date).sort().reverse()
+  const descriptions = earlierDates.flatMap(day => (stored.days[day].tasks || []).map(task => task.description))
+  return [...new Set(descriptions)]
 }
 
 function storedDayOf (stored, date) {

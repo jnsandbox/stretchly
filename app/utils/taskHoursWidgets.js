@@ -181,7 +181,7 @@ function savedTextField (storedText, actions, store) {
 }
 
 // Only Tasks and time is `editable`: the break window takes no keyboard input.
-export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions, { editable }) {
+export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions, { editable }) {
   totals.replaceChildren()
   // Tasks and time has a fourth column, for the Remove buttons.
   const row = (...cells) => totals.append(...cells, ...(editable ? [cell('')] : []))
@@ -206,13 +206,19 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
   if (notWorkSeconds > 0) row(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
   // Unassigned time is spread over the tasks, so it has no booked value of its own.
   if (noTaskSeconds > 0) row(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
-  if (editable) totals.append(addTaskField(date, actions))
+  if (editable) totals.append(...addTaskField(date, earlierDescriptions, actions))
 }
 
-function addTaskField (date, actions) {
+// The field with the browser's own suggestion list of earlier days' descriptions: picking one
+// only fills the field, and Enter adds it.
+function addTaskField (date, earlierDescriptions, actions) {
+  const suggestions = document.createElement('datalist')
+  suggestions.id = 'earlier-descriptions'
+  suggestions.append(...earlierDescriptions.map(description => Object.assign(document.createElement('option'), { value: description })))
   const field = document.createElement('input')
   field.type = 'text'
   field.placeholder = 'Add task, then Enter'
+  field.setAttribute('list', suggestions.id)
   field.onkeydown = async (event) => {
     if (event.key === 'Escape') field.value = ''
     if (event.key !== 'Enter' || field.value.trim() === '') return
@@ -224,7 +230,7 @@ function addTaskField (date, actions) {
     }
   }
   if (addingTask) setTimeout(() => field.focus(), 0)
-  return field
+  return [field, suggestions]
 }
 
 // The booked day total, with the parts it is made of where `withParts` is set.
