@@ -238,6 +238,38 @@ describe('the task-hours day result', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Research: 300, Tooling: 310 })
   })
 
+  it('lists the entries under Other from a minute, each booked to its own task and otherwise to Other\'s task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('08:30:00', 2, 'org.gnome.gedit.desktop', 'notes.txt'),
+      focus('08:35:00', 3, 'brave-browser.desktop', 'jelmer - Ambee Mattermost - Brave'),
+      focus('08:39:00', 4, 'brave-browser.desktop', 'Some article - Brave'),
+      focus('08:41:00', 5, 'stretchly.desktop', 'Time to take a break!'),
+      focus('08:41:20', 6, 'org.gnome.Calculator.desktop', 'Calculator'),
+      event('08:41:50', 'lock')
+    ])
+    const module = taskHours()
+    const design = module.addTask({ description: 'Design' })
+    const meetings = module.addTask({ description: 'Meetings' })
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'gedit', task: design.id })
+    module.assign({ date, entry: 'Other', task: meetings.id })
+    // Choices that play no role under Other: a part picked while the site was listed, and
+    // a task picked while an entry now too short to list was listed.
+    module.assign({ date, entry: 'Brave · Mattermost', part: 'jelmer', task: design.id })
+    module.assign({ date, entry: 'Calculator', task: design.id })
+
+    const result = module.dayResult()
+    const other = entryNamed(result, 'Other')
+    expect(other).toMatchObject({ task: meetings.id, childrenFollow: 'Other' })
+    expect(other.children.map(({ name, task }) => ({ name, task }))).toEqual([
+      { name: 'gedit', task: design.id },
+      { name: 'Brave · Mattermost', task: null },
+      { name: 'Brave · other tabs', task: null }
+    ])
+    expect(focusSecondsPerTask(result)).toEqual({ Design: 300, Meetings: 390 })
+  })
+
   it('reads back the same tasks and choices from the file, written whole through a temporary file', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
@@ -385,6 +417,28 @@ function bookedHoursPerTask (result) {
 }
 
 describe('the task-hours day total and booked hours', () => {
+  it('spreads the time of an entry under Other over the day\'s tasks when neither it nor Other has a task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('08:30:00', 2, 'org.gnome.gedit.desktop', 'notes.txt'),
+      focus('08:35:00', 3, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('09:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const design = module.addTask({ description: 'Design' })
+    const tooling = module.addTask({ description: 'Tooling' })
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: design.id })
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '09:00' })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Other')).toMatchObject({ task: null, children: [{ name: 'gedit', task: null }] })
+    expect(focusSecondsPerTask(result)).toEqual({ Design: 1800, Tooling: 1500 })
+    expect(bookedHoursPerTask(result)).toEqual({ Design: 0.5, Tooling: 0.5 })
+  })
+
   it('books nothing and marks an earlier day incomplete until both Start and End are set', async () => {
     vi.setSystemTime(new Date('2026-10-21T12:00:00.000+02:00'))
     await writeFocusLog([

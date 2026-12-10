@@ -2,9 +2,9 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSyn
 import { join } from 'node:path'
 import log from 'electron-log/main.js'
 import {
-  awaySpells, clockText, defaultFocusLogPath, durationText, entryName, extensionQuestion, firstInputClock, focusStretches,
-  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart, stretchlyAppIds,
-  tabPart, vsCodeAppIds, vsCodeTab
+  awaySpells, clockText, defaultFocusLogPath, durationText, extensionQuestion, firstInputClock, focusStretches,
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart,
+  stretchlyAppIds, tabPart, usageEntryNames, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -12,6 +12,7 @@ import { lineTime, padded } from './logLines.js'
 export const notWork = 'not-work'
 
 const listedChatSeconds = 60
+const listedEntryUnderOtherSeconds = 60
 // VS Code cuts a chat's title off at about this length, so longer titles sharing it are one chat.
 const chatIdentityLength = 25
 const quarterHourSeconds = 15 * 60
@@ -72,18 +73,26 @@ function secondsPerChatPerEntry (stretches, entryNames, chatTitles) {
 }
 
 // The task picked for the listed chat, site part or page a stretch belongs to, else for its
-// entry; null for time on the Other line.
-function taskOfStretch (stretch, entry, chatTitle) {
-  if (!entry || !('task' in entry)) return null
-  let child
+// entry. An entry under Other takes its own task, else Other's, and none of its chats or
+// parts; one too short to show on Other's rows takes Other's.
+function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
+  if (entryName === null) return null
+  const entry = entryByName.get(entryName)
+  if (!entry) {
+    const other = entryByName.get(otherEntryName)
+    if (!other) return null
+    const entryUnderOther = other.children.find(candidate => candidate.name === entryName)
+    return entryUnderOther?.task ?? other.task
+  }
+  let chatOrPart
   if (entry.chats && chatTitle !== null) {
-    child = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
+    chatOrPart = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
   } else if (entry.parts) {
     const part = sitePart(stretch) || tabPart(stretch)
     // Parts too short to list are gathered on the entry's rest line.
-    child = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
+    chatOrPart = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
   }
-  return child && child.task !== null ? child.task : entry.task
+  return chatOrPart && chatOrPart.task !== null ? chatOrPart.task : entry.task
 }
 
 // The parts of `intervals` inside `bounds`.
@@ -399,20 +408,21 @@ export default class TaskHours {
     const assignments = storedDay.assignments || {}
     const { lines } = readFocusLogSince(this.focusLogPath, midnight, dayEnd)
     const stretches = focusStretches(lines, { from: midnight, until: dayEnd })
-    const desktopNames = new Map()
-    const entryNames = stretches.map(stretch => entryName(stretch, desktopNames))
+    const entryNames = usageEntryNames(stretches)
     const chatTitles = chatPerStretch(stretches, entryNames)
     const chatsPerEntry = secondsPerChatPerEntry(stretches, entryNames, chatTitles)
 
-    const listed = listedEntries(stretches)
-    const otherTabs = listed.find(entry => entry.name === otherTabsEntryName)
-    // The listed entry each stretch books to: a Brave page too short to be an entry books to other tabs.
-    const bookedEntryNames = entryNames.map(name => otherTabs && otherTabs.gatheredEntryNames.has(name) ? otherTabsEntryName : name)
-    const entries = listed.map(({ name, seconds, parts }) => {
-      const entry = { name, seconds, duration: durationText(seconds) }
-      if (name === otherEntryName) return entry
+    const entries = listedEntries(stretches).map(({ name, seconds, parts, children }) => {
       const entryAssignment = assignments[name] || emptyAssignment()
-      entry.task = entryAssignment.task
+      const entry = { name, seconds, duration: durationText(seconds), task: entryAssignment.task }
+      if (children) {
+        entry.children = children
+          .filter(child => child.seconds >= listedEntryUnderOtherSeconds)
+          .map(child => ({ ...child, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
+        // What an entry under Other without a task of its own follows.
+        if (entry.children.length > 0) entry.childrenFollow = 'Other'
+        return entry
+      }
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= listedChatSeconds)
         .sort((first, second) => second.seconds - first.seconds)
@@ -489,7 +499,7 @@ export default class TaskHours {
     stretches.forEach((stretch, index) => {
       // Stretchly's own windows are no entry, so their time is on no task either.
       if (stretchlyAppIds.has(stretch.appId)) return
-      const task = taskOfStretch(stretch, entryByName.get(bookedEntryNames[index]), chatTitles[index])
+      const task = taskOfStretch(stretch, entryNames[index], chatTitles[index], entryByName)
       const { from, until } = stretchInterval(stretch)
       for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
     })
@@ -550,7 +560,8 @@ export default class TaskHours {
           bookedUntil: Math.max(bookedFrom, bookedUntil),
           edited: editedStart !== null || editedEnd !== null,
           // The call's own choice holds even when its room is too short to list in the usage list.
-          task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, entryByName.get(jitsiEntryName), null)
+          // The room's choice holds under Other too, since the Calls section still offers it there.
+          task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, jitsiEntryName, null, entryByName)
         }
       })
     const claimed = []

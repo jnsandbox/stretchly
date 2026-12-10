@@ -4,7 +4,7 @@
 const notWork = 'not-work'
 const noChoice = ''
 
-// Workspaces and Brave sites whose chats or parts are unfolded, kept across redraws.
+// Workspaces, Brave sites and Other whose chats, parts or entries are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
 // Set while a task typed into the Add task field is saved, so the redrawn field takes the
 // cursor back for the next task.
@@ -269,7 +269,7 @@ export function drawUsage (usage, result, actions) {
     return
   }
   for (const entry of result.entries) {
-    const children = entry.chats || entry.parts || []
+    const children = entry.chats || entry.parts || entry.children || []
     const foldable = children.length > 0
     const unfolded = !foldable || unfoldedEntries.has(entry.name)
     const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
@@ -281,14 +281,14 @@ export function drawUsage (usage, result, actions) {
         drawUsage(usage, result, actions)
       }
     }
-    // The Other line sums entries too short to pick a task for.
-    const picker = 'task' in entry ? taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions) : cell('', 'picker')
+    const picker = taskPicker(result.tasks, entry.task, 'No task', { date: result.date, entry: entry.name }, actions)
     usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
+      // An entry under Other is assigned by its own name, like a listed entry.
       const choice = entry.chats
         ? { date: result.date, entry: entry.name, chat: child.name }
-        : { date: result.date, entry: entry.name, part: child.name }
+        : entry.parts ? { date: result.date, entry: entry.name, part: child.name } : { date: result.date, entry: child.name }
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
