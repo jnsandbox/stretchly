@@ -67,10 +67,13 @@ export function cell (text, ...classNames) {
   return element
 }
 
-// Start is only ever what was typed; the log's first input stays a hint beside it. Without
+// The field holds only what was typed. Today an empty Start is estimated as the log's first
+// input, which the hint says; on an earlier day the first input is only a hint. Without
 // `typing` the window takes no keyboard focus, so Start shows as text.
 export function drawStart (container, result, actions, { typing = true } = {}) {
-  const hint = result.firstInput === null ? null : `first input ${result.firstInput}`
+  const hint = result.estimated.start !== null
+    ? `first input ${result.estimated.start}, estimated until Start is typed`
+    : result.firstInput === null ? null : `first input ${result.firstInput}`
   if (!typing) {
     container.replaceChildren(cell('Start', 'label'), result.start === null ? cell('typed in Tasks and time', 'hint') : cell(result.start, 'value'))
     if (hint !== null) container.append(cell(hint, 'hint'))
@@ -88,7 +91,7 @@ export function drawEnd (container, result, actions) {
   drawTimeOfDay(container, actions, {
     label: 'End',
     value: result.end,
-    hint: null,
+    hint: result.estimated.end === null ? null : `now, ${result.estimated.end}, estimated until End is typed`,
     store: (typed) => window.taskHours.setEnd({ date: result.date, end: typed })
   })
 }
@@ -178,13 +181,14 @@ function savedTextField (storedText, actions, store) {
 }
 
 // Only Tasks and time is `editable`: the break window takes no keyboard input.
-export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds }, actions, { editable }) {
+export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions, { editable }) {
   totals.replaceChildren()
+  // Tasks and time has a fourth column, for the Remove buttons.
+  const row = (...cells) => totals.append(...cells, ...(editable ? [cell('')] : []))
   if (tasks.length === 0) {
     totals.append(cell(editable ? 'No tasks on this day yet.' : 'No tasks yet. Tasks are added in Tasks and time.', 'empty'))
   } else {
-    totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
-    if (editable) totals.append(cell('', 'heading'))
+    row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
   }
   for (const task of tasks) {
     if (!editable) {
@@ -199,10 +203,9 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
     removeButton.onclick = () => actions.change(() => window.taskHours.removeTask({ date, task: task.id }))
     totals.append(name, cell(task.duration, 'duration'), bookedHoursField(task, date, actions), removeButton)
   }
-  if (notWorkSeconds > 0) {
-    totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
-    if (editable) totals.append(cell('', 'duration'))
-  }
+  if (notWorkSeconds > 0) row(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
+  // Unassigned time is spread over the tasks, so it has no booked value of its own.
+  if (noTaskSeconds > 0) row(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
   if (editable) totals.append(addTaskField(date, actions))
 }
 
@@ -225,10 +228,11 @@ function addTaskField (date, actions) {
 }
 
 // The booked day total, with the parts it is made of where `withParts` is set.
-export function drawDayTotal (container, { dayTotal, breaks, tasks }, { withParts }) {
+export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, isToday }, { withParts }) {
   container.replaceChildren()
   if (dayTotal.incomplete) {
-    container.append(cell('Books nothing until Start and End are set, with End after Start. End is typed in Tasks and time.', 'empty', 'incomplete'))
+    const missing = isToday ? 'until Start is typed or the log has a first input today, with End after Start' : 'until Start and End are typed, with End after Start'
+    container.append(cell(`Books nothing ${missing}. Start and End are typed in Tasks and time.`, 'empty', 'incomplete'))
     return
   }
   if (withParts) {
@@ -241,6 +245,13 @@ export function drawDayTotal (container, { dayTotal, breaks, tasks }, { withPart
     )
   }
   container.append(cell('Booked, to the nearest quarter hour', 'name', 'sum'), cell(bookedText(dayTotal.bookedHours), 'duration', 'sum'))
+  if (dayTotal.estimated) {
+    const estimates = [
+      estimated.start === null ? null : `Start as the first input, ${estimated.start}`,
+      estimated.end === null ? null : `End as now, ${estimated.end}`
+    ].filter(estimate => estimate !== null)
+    container.append(cell(`An estimate, with ${estimates.join(' and ')}. The export books the day once Start and End are typed.`, 'empty', 'incomplete'))
+  }
   if (dayTotal.handSetExceeds) {
     container.append(cell('Hand-set booked hours add up to more than the day total, so the other tasks get nothing.', 'empty', 'incomplete'))
   }

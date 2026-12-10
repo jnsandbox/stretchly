@@ -12,7 +12,7 @@ const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
 // Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
 // a break or in the Tasks and time view is not time on any task.
-const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
+export const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
 // Tasks and time lists a site's parts from a minute, so each can take a task; the break window
 // lists only the longer ones.
 const sitePartSeconds = 60

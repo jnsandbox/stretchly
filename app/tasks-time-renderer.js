@@ -83,8 +83,9 @@ function drawLeftOut ({ date, leftOut, breaks }) {
     addingLeftOut = false
     actions.change(() => window.taskHours.setLeftOut({ date, stretches }))
   }
-  const current = leftOut.stretches.map(({ from, until }) => ({ from, until }))
-  current.forEach((stretch, index) => {
+  // Saved as typed, so a stretch shown cut at now keeps its later end.
+  const current = leftOut.stretches.map(({ from, until, typed }) => typed ?? { from, until })
+  leftOut.stretches.forEach((stretch, index) => {
     const changed = (key) => (value) => {
       if (value === null) return
       save(current.map((other, otherIndex) => otherIndex === index ? { ...other, [key]: value } : other))
