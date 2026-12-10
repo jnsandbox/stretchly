@@ -1282,6 +1282,21 @@ describe('the tasks of a day', () => {
     expect(() => module.setBookedHours({ date: '2026-10-20', task: yesterdays.id, hours: '1' })).toThrow(`No task with ID ${yesterdays.id} on 2026-10-20.`)
     expect(entryNamed(module.dayResult(), 'Terminal').task).toBe(null)
   })
+
+  it('suggests the descriptions of earlier days once each, the most recently used first, adding nothing to the day', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    module.addTask({ date: '2026-10-15', description: 'Review' })
+    module.addTask({ date: '2026-10-15', description: 'Planning' })
+    module.addTask({ date: '2026-10-17', description: 'Tooling' })
+    module.addTask({ date: '2026-10-18', description: 'Review' })
+    module.addTask({ date: '2026-10-19', description: 'Standup' })
+    module.addTask({ date: '2026-10-20', description: 'Today only' })
+
+    expect(module.dayResult().earlierDescriptions).toEqual(['Standup', 'Review', 'Tooling', 'Planning'])
+    expect(module.dayResult({ date: '2026-10-18' }).earlierDescriptions).toEqual(['Tooling', 'Review', 'Planning'])
+    expect(descriptions(module.dayResult())).toEqual(['Today only'])
+  })
 })
 
 describe('converting a task-hours file with one list of tasks for the whole file', () => {
