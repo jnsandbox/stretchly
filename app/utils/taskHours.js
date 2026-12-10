@@ -15,7 +15,7 @@ export const notWork = 'not-work'
 const chatIdentityLength = 25
 const minutesPerHour = 60
 const quarterHourMinutes = 15
-const quarterHourSeconds = quarterHourMinutes * minutesPerHour
+const quarterHourSeconds = quarterHourMinutes * 60
 const quartersPerHour = 4
 // Shorter away spells are breaks and thinking, which count as work.
 const leftOutProposalSeconds = 30 * 60
