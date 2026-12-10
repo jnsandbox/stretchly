@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, entryName, extensionQuestion, firstInputClock, focusStretches,
-  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart, vsCodeAppIds,
-  vsCodeTab
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart, stretchlyAppIds,
+  vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -328,7 +328,8 @@ export default class TaskHours {
 
   // Booked hours from `from` to `until`, both `YYYY-MM-DD`, as a CSV in the shape of Clockify's
   // Detailed report, which is what the employer's Admin Center imports. Days after today are
-  // skipped. An incomplete day books nothing, so one with window data is named for the user to fix.
+  // skipped. An incomplete day books nothing, and neither does one whose Start or End is only
+  // estimated, so one with window data is named for the user to fix.
   hoursExport ({ from, until, user, email }) {
     const today = dateKey(Date.now())
     const lastDate = until < today ? until : today
@@ -336,7 +337,7 @@ export default class TaskHours {
     const incompleteDays = []
     for (let date = from; date <= lastDate; date = dateKey(timeOnDate(date, '00:00', 1))) {
       const day = this.dayResult({ date })
-      if (day.dayTotal.incomplete) {
+      if (day.dayTotal.incomplete || day.dayTotal.estimated) {
         if (day.entries.length > 0) incompleteDays.push(date)
         continue
       }
@@ -384,8 +385,14 @@ export default class TaskHours {
 
     const start = storedDay.start ?? null
     const end = storedDay.end ?? null
-    const startTime = start === null ? null : timeOnDate(date, start)
-    const endTime = end === null ? null : timeOnDate(date, end)
+    // Today is booked as if it ended now until End is typed; a typed time always wins.
+    const firstInput = firstInputClock(lines, midnight)
+    const estimated = {
+      start: isToday && start === null ? firstInput : null,
+      end: isToday && end === null ? clockText(now) : null
+    }
+    const startTime = start !== null ? timeOnDate(date, start) : estimated.start !== null ? timeOnDate(date, estimated.start) : null
+    const endTime = end !== null ? timeOnDate(date, end) : estimated.end !== null ? now : null
     // A day without both, or with End before Start, books nothing.
     const complete = startTime !== null && endTime !== null && endTime > startTime
     const entryByName = new Map(entries.map(entry => [entry.name, entry]))
@@ -411,17 +418,31 @@ export default class TaskHours {
     const breaks = storedDay.breakMinutes === undefined
       ? null
       : { seconds: breakSeconds, duration: durationText(breakSeconds), loggedAwayDuration: durationText(intervalsSeconds(proposedIntervals)) }
+    // Today from Start to now, whatever End says; the left-out time comes off as it does for the
+    // day total, and Not work stays in.
+    const daySoFar = isToday && startTime !== null && startTime <= now
+      ? withDurations({
+        spanSeconds: (now - startTime) / 1000,
+        withoutBreaksSeconds: breaks === null
+          ? intervalsSeconds(workingIntervals(startTime, now, leftOutIntervals))
+          : Math.max(0, (now - startTime) / 1000 - breakSeconds)
+      })
+      : null
     // A breaks amount says nothing of when, so the whole of Start to End is split by focus.
     const working = complete ? workingIntervals(startTime, endTime, breaks === null ? leftOutIntervals : []) : []
 
     // The working time is split by focus within it only, so evening use never shifts the split.
     const secondsPerTask = new Map()
     const workingSecondsPerTask = new Map()
+    let noTaskSeconds = 0
     const addTime = (task, interval) => {
+      if (task === null) noTaskSeconds += (interval.until - interval.from) / 1000
       addSeconds(secondsPerTask, task, (interval.until - interval.from) / 1000)
       addSeconds(workingSecondsPerTask, task, intervalsSeconds(clipped(working, interval)))
     }
     stretches.forEach((stretch, index) => {
+      // Stretchly's own windows are no entry, so their time is on no task either.
+      if (stretchlyAppIds.has(stretch.appId)) return
       const task = taskOfStretch(stretch, entryByName.get(entryNames[index]), chatTitles[index])
       const { from, until } = stretchInterval(stretch)
       for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
@@ -437,6 +458,7 @@ export default class TaskHours {
     // A hand-set task takes no share of the rest of the day.
     const shares = listedTasks.map((task, index) => handSetQuarters[index] === null ? workingSecondsPerTask.get(task.id) || 0 : 0)
     const dayTotal = complete ? dayTotalOf(working, startTime, endTime, workingSecondsPerTask.get(notWork) || 0, breakSeconds) : incompleteDayTotal()
+    dayTotal.estimated = complete && (estimated.start !== null || estimated.end !== null)
     const handSetTotal = handSetQuarters.reduce((total, quarters) => total + (quarters ?? 0), 0)
     const restQuarters = complete ? Math.max(0, dayTotal.bookedQuarters - handSetTotal) : 0
     dayTotal.handSetExceeds = complete && handSetTotal > dayTotal.bookedQuarters
@@ -457,12 +479,11 @@ export default class TaskHours {
       }
     })
     const notWorkSeconds = secondsPerTask.get(notWork) || 0
-    const firstInput = firstInputClock(lines, midnight)
     const previousDate = dateKey(timeOnDate(date, '00:00', -1))
     // The view never steps past today.
     const nextDate = isToday ? null : dateKey(timeOnDate(date, '00:00', 1))
     const usageWarning = entries.length === 0 ? `No window data ${isToday ? 'today' : 'on this day'}. ${extensionQuestion}` : null
-    return { date, isToday, previousDate, nextDate, start, end, firstInput, leftOut, breaks, dayTotal, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds) }
+    return { date, isToday, previousDate, nextDate, start, end, estimated, firstInput, leftOut, breaks, dayTotal, daySoFar, entries, usageWarning, calls, tasks, notWorkSeconds, notWorkDuration: durationText(notWorkSeconds), noTaskSeconds, noTaskDuration: durationText(noTaskSeconds) }
   }
 
   // A meeting listened to is booked in full, so idle time stays in a call and only a lock

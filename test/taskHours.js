@@ -360,29 +360,30 @@ function bookedHoursPerTask (result) {
 }
 
 describe('the task-hours day total and booked hours', () => {
-  it('books nothing and marks the day incomplete until both Start and End are set', async () => {
+  it('books nothing and marks an earlier day incomplete until both Start and End are set', async () => {
+    vi.setSystemTime(new Date('2026-10-21T12:00:00.000+02:00'))
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
       event('11:00:00', 'lock')
     ])
     const module = taskHours()
-    const tooling = module.createTask('Tooling')
-    const { date } = module.dayResult()
+    const tooling = module.createTask('Tooling', '2026-10-20')
+    const date = '2026-10-20'
     module.assign({ date, entry: workspaceEntry, task: tooling.id })
 
-    const withoutEither = module.dayResult()
+    const withoutEither = module.dayResult({ date })
     expect(withoutEither.dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
     expect(bookedHoursPerTask(withoutEither)).toEqual({ Tooling: 0 })
 
     module.setStart({ date, start: '08:00' })
-    expect(module.dayResult().dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+    expect(module.dayResult({ date }).dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
 
     module.setStart({ date, start: null })
     module.setEnd({ date, end: '11:00' })
-    expect(module.dayResult().dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
+    expect(module.dayResult({ date }).dayTotal).toMatchObject({ incomplete: true, bookedHours: 0 })
 
     module.setStart({ date, start: '08:00' })
-    const complete = module.dayResult()
+    const complete = module.dayResult({ date })
     expect(complete).toMatchObject({ start: '08:00', end: '11:00' })
     expect(complete.dayTotal).toMatchObject({ incomplete: false, bookedHours: 3 })
     expect(bookedHoursPerTask(complete)).toEqual({ Tooling: 3 })
@@ -689,6 +690,116 @@ describe('the task-hours day total and booked hours', () => {
 
     module.assign({ date, entry: 'Terminal', task: unbooked.tasks[0].id })
     expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
+  })
+})
+
+describe('the hours booked so far today', () => {
+  it('takes an empty End today as now, says so, and cuts a left-out stretch still running at now', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      event('11:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: module.createTask('Tooling').id })
+    module.setStart({ date, start: '08:00' })
+
+    const result = module.dayResult()
+    expect(result).toMatchObject({ start: '08:00', end: null, estimated: { start: null, end: '12:00' } })
+    expect(result.leftOut.stretches).toMatchObject([{ from: '11:00', until: '12:00' }])
+    expect(result.dayTotal).toMatchObject({ incomplete: false, estimated: true, spanSeconds: 14400, workSeconds: 10800, bookedHours: 3 })
+    expect(bookedHoursPerTask(result)).toEqual({ Tooling: 3 })
+  })
+
+  it('takes an empty Start today as the log\'s first input and says so, while a typed Start or End wins', async () => {
+    await writeFocusLog([
+      event('07:52:00', 'unlock'),
+      focus('07:52:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      event('11:22:00', 'lock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: module.createTask('Tooling').id })
+
+    const estimated = module.dayResult()
+    expect(estimated).toMatchObject({ start: null, end: null, estimated: { start: '07:52', end: '12:00' } })
+    expect(estimated.dayTotal).toMatchObject({ incomplete: false, estimated: true, spanSeconds: 14880, workSeconds: 12600, bookedHours: 3.5 })
+
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '11:00' })
+    const typed = module.dayResult()
+    expect(typed).toMatchObject({ start: '08:00', end: '11:00', estimated: { start: null, end: null } })
+    expect(typed.dayTotal).toMatchObject({ incomplete: false, estimated: false, bookedHours: 3 })
+  })
+
+  it('leaves today incomplete with no Start and no first input', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'suspend' }
+    ])
+    const result = taskHours().dayResult()
+    expect(result.estimated).toEqual({ start: null, end: '12:00' })
+    expect(result.dayTotal).toMatchObject({ incomplete: true, estimated: false, bookedHours: 0 })
+  })
+})
+
+describe('the day so far', () => {
+  it('runs from Start to now, and less the left-out stretches or the breaks amount, keeping Not work in', async () => {
+    await writeFocusLog([
+      event('06:01:00', 'unlock'),
+      focus('06:01:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      event('09:00:00', 'lock'),
+      event('09:45:00', 'unlock'),
+      focus('09:45:00', 2, 'steam.desktop', 'Game'),
+      focus('10:45:00', 1, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'steam', task: notWork })
+
+    // Start estimated as the first input; the 45 minutes locked are left out.
+    expect(module.dayResult().daySoFar).toEqual({
+      spanSeconds: 21540, spanDuration: '5h 59m', withoutBreaksSeconds: 18840, withoutBreaksDuration: '5h 14m'
+    })
+
+    module.setStart({ date, start: '06:00' })
+    expect(module.dayResult().daySoFar).toMatchObject({ spanSeconds: 21600, withoutBreaksSeconds: 18900 })
+
+    module.setLeftOut({ date, stretches: [{ from: '09:00', until: '10:00' }] })
+    expect(module.dayResult().daySoFar).toMatchObject({ spanSeconds: 21600, withoutBreaksSeconds: 18000 })
+
+    module.setBreaks({ date, breaks: '1.5h' })
+    expect(module.dayResult().daySoFar).toMatchObject({ spanSeconds: 21600, withoutBreaksSeconds: 16200 })
+  })
+
+  it('is unknown today with no Start and no first input', async () => {
+    await writeFocusLog([
+      { time: '2026-10-19T22:00:00.000+02:00', event: 'focus', window_id: 1, app_id: 'code.desktop', title: `${workspaceTitle} - spec.md` },
+      { time: '2026-10-19T23:00:00.000+02:00', event: 'suspend' }
+    ])
+    expect(taskHours().dayResult().daySoFar).toBeNull()
+  })
+})
+
+describe('the focus time on no task', () => {
+  it('sums the focus of entries and the Other line with no task, leaving out Not work and Stretchly\'s own windows', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:00:00', 2, 'firefox.desktop', 'Docs'),
+      focus('09:30:00', 3, 'steam.desktop', 'Game'),
+      focus('09:45:00', 4, 'stretchly.desktop', 'Time to take a break!'),
+      // Too short to list, so it sums into the Other line.
+      focus('09:55:00', 5, 'org.gnome.Nautilus.desktop', 'Files'),
+      event('10:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: module.createTask('Tooling').id })
+    module.assign({ date, entry: 'steam', task: notWork })
+
+    const result = module.dayResult()
+    // Firefox's 30 minutes and Files' 5.
+    expect(result).toMatchObject({ noTaskSeconds: 2100, noTaskDuration: '35m' })
   })
 })
 
@@ -1156,5 +1267,18 @@ describe('the export for the hours tracker', () => {
 
     expect(exported.csv).toBe(header)
     expect(exported.incompleteDays).toEqual(['2026-10-19'])
+  })
+
+  it('leaves out today while its Start or End is only estimated, naming it as incomplete', async () => {
+    await writeFocusLog([focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash')])
+    const module = taskHours()
+    const date = '2026-10-20'
+    module.assign({ date, entry: 'Terminal', task: module.createTask('Review').id })
+    module.setStart({ date, start: '08:00' })
+
+    const exported = module.hoursExport({ from: date, until: date, user: '', email: '' })
+
+    expect(exported.csv).toBe(header)
+    expect(exported.incompleteDays).toEqual([date])
   })
 })
