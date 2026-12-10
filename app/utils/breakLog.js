@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { padded } from './logLines.js'
+import { lineTime, padded } from './logLines.js'
 
 // The event names and break types the break-log summary reads.
 export const breakLogEvents = {
@@ -45,6 +45,12 @@ function previousRunEndedCleanly (previousContents) {
     }
   }
   return true
+}
+
+// A timed pause that ended while Stretchly was closed wrote no resumed line, so a later
+// pause continues it only when written before it ran out.
+function pauseStillRan (pausedLine, laterPausedLine) {
+  return pausedLine.pause_minutes === null || lineTime(pausedLine) + pausedLine.pause_minutes * 60000 >= lineTime(laterPausedLine)
 }
 
 // record… methods append a line; note… methods only update what later lines report.
@@ -125,6 +131,22 @@ export default class BreakLog {
       event: 'paused',
       pause_minutes: pauseMilliseconds === 1 ? null : minutesToOneDecimal(pauseMilliseconds)
     }, scheduledBreakType)
+  }
+
+  // A pause carried across a restart is measured from the paused line that stopped breaks,
+  // or from now when the log holds no open pause.
+  noteCarriedPause () {
+    const contents = existsSync(this.logFilePath) ? readFileSync(this.logFilePath, 'utf8') : ''
+    const pauseLines = contents.split('\n')
+      .map(text => { try { return JSON.parse(text) } catch { return null } })
+      .filter(line => line?.event === 'paused' || line?.event === 'resumed')
+    let firstOpenPauseIndex = pauseLines.length
+    while (firstOpenPauseIndex > 0 && pauseLines[firstOpenPauseIndex - 1].event === 'paused' &&
+      (firstOpenPauseIndex === pauseLines.length || pauseStillRan(pauseLines[firstOpenPauseIndex - 1], pauseLines[firstOpenPauseIndex]))) {
+      firstOpenPauseIndex--
+    }
+    const firstOpenPause = pauseLines[firstOpenPauseIndex]
+    this.pausedAt = firstOpenPause ? lineTime(firstOpenPause) : Date.now()
   }
 
   // Writes nothing unless a logged pause is open.

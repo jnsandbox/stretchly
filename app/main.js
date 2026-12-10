@@ -255,6 +255,8 @@ function planFirstBreak (decision) {
   } else if (decision.nextBreak) {
     const scheduleSource = awaySource ? `starting breaks over ${awaySource}` : 'keeping the saved schedule'
     log.info(`Stretchly: ${scheduleSource}, ${decision.nextBreak.breakType} break due at ${new Date(decision.nextBreak.dueAt).toISOString()}`)
+  } else if (decision.closedTimeCountedAsBreak) {
+    log.info('Stretchly: starting a full interval, the time closed counts as a break')
   } else {
     log.info('Stretchly: starting a full interval, no saved schedule to keep')
   }
@@ -401,6 +403,7 @@ async function initialize (isAppStart = true) {
     const restartDecision = scheduleDecidedAtStart()
     if (restartDecision.awayBreak) breakLog.recordFoundAwayBreak(restartDecision.awayBreak)
     breakLog.recordStart()
+    if (restartDecision.pause) breakLog.noteCarriedPause()
     breakPlanner = new BreaksPlanner(settings)
     planFirstBreak(restartDecision)
     breakPlanner.on('startMicrobreakNotification', () => { startMicrobreakNotification() })
