@@ -23,23 +23,34 @@ function dueAtAfterRestart (nextBreak, settings, startTime) {
   return startTime + settings.get(`${settingsPrefixOfBreakType[nextBreak.breakType]}PostponeTime`)
 }
 
-// The saved next break with its due time as milliseconds, or null when the file holds none
-// Stretchly can plan: garbled, or of a kind its cycle position no longer gives, since the
-// planner works the kind out again from that position after a warning or a postpone.
+// The saved next break with its due times as milliseconds, or null when the file holds none
+// Stretchly can plan.
 function usableNextBreak (savedSchedule, settings) {
-  const nextBreak = savedSchedule?.nextBreak
-  if (!nextBreak || typeof nextBreak !== 'object') return null
-  const dueAt = Date.parse(nextBreak.dueAt)
-  const countsAreUsable = ['breakNumber', 'postponesNumber', 'postponesOfCurrentBreak']
-    .every(countName => Number.isInteger(nextBreak[countName]) && nextBreak[countName] >= 0)
-  if (Number.isNaN(dueAt) || !countsAreUsable) return null
-  const settingsPrefix = settingsPrefixOfBreakType[nextBreak.breakType]
-  if (!settingsPrefix || settingsPrefix !== settingsPrefixAtCyclePosition(settings, nextBreak.breakNumber)) return null
-  return {
-    dueAt,
-    breakType: nextBreak.breakType,
-    breakNumber: nextBreak.breakNumber,
-    postponesNumber: nextBreak.postponesNumber,
-    postponesOfCurrentBreak: nextBreak.postponesOfCurrentBreak
-  }
+  const nextBreak = usableBreak(savedSchedule?.nextBreak, settings)
+  if (nextBreak === null) return null
+  const savedKeptBreak = savedSchedule.nextBreak.keptBreak ?? null
+  const keptBreak = savedKeptBreak === null ? null : usableBreak(savedKeptBreak, settings)
+  if (savedKeptBreak !== null && keptBreak === null) return null
+  return { ...nextBreak, keptBreak }
+}
+
+// A saved break with its due time as milliseconds, or null when it is garbled or of a kind
+// its cycle position no longer gives, since the planner works the kind out again from that
+// position after a warning or a postpone.
+function usableBreak (savedBreak, settings) {
+  if (!savedBreak || typeof savedBreak !== 'object') return null
+  const dueAt = Date.parse(savedBreak.dueAt)
+  const cyclePlace = usableCyclePlace(savedBreak.cyclePlace)
+  if (Number.isNaN(dueAt) || cyclePlace === null) return null
+  const settingsPrefix = settingsPrefixOfBreakType[savedBreak.breakType]
+  if (!settingsPrefix || settingsPrefix !== settingsPrefixAtCyclePosition(settings, cyclePlace.breakNumber)) return null
+  return { dueAt, breakType: savedBreak.breakType, cyclePlace }
+}
+
+function usableCyclePlace (savedCyclePlace) {
+  if (!savedCyclePlace || typeof savedCyclePlace !== 'object') return null
+  const countNames = ['breakNumber', 'postponesNumber', 'postponesOfCurrentBreak']
+  const countsAreUsable = countNames.every(countName => Number.isInteger(savedCyclePlace[countName]) && savedCyclePlace[countName] >= 0)
+  if (!countsAreUsable) return null
+  return Object.fromEntries(countNames.map(countName => [countName, savedCyclePlace[countName]]))
 }

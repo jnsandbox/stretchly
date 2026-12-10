@@ -6,17 +6,22 @@ const oneMinute = 60 * 1000
 const startTime = Date.parse('2026-12-10T09:00:00.000Z')
 const settings = { get: (key) => defaultSettings[key] }
 
-function savedAt (writtenAt, nextBreak) {
+function cyclePlace ({ breakNumber = 1, postponesNumber = 0, postponesOfCurrentBreak = 0 } = {}) {
+  return { breakNumber, postponesNumber, postponesOfCurrentBreak }
+}
+
+// A saved schedule written at writtenAt with its next break due at nextBreak.dueAt; the
+// break is a first Mini break with no postpones unless nextBreak says otherwise.
+function savedAt (writtenAt, { dueAt, breakType = 'mini', keptBreak = null, ...counts }) {
   return {
     writtenAt: new Date(writtenAt).toISOString(),
     nextBreak: {
-      breakType: 'mini',
-      breakNumber: 1,
-      postponesNumber: 0,
-      postponesOfCurrentBreak: 0,
-      ...nextBreak,
-      dueAt: new Date(nextBreak.dueAt).toISOString()
-    }
+      dueAt: new Date(dueAt).toISOString(),
+      breakType,
+      cyclePlace: cyclePlace(counts),
+      keptBreak
+    },
+    pause: null
   }
 }
 
@@ -62,7 +67,7 @@ describe('scheduleOnRestart', () => {
     })
     const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
     expect(decision.nextBreak).toEqual({
-      dueAt, breakType: 'long', breakNumber: 3, postponesNumber: 2, postponesOfCurrentBreak: 1
+      dueAt, breakType: 'long', cyclePlace: cyclePlace({ breakNumber: 3, postponesNumber: 2, postponesOfCurrentBreak: 1 }), keptBreak: null
     })
   })
 
@@ -76,7 +81,7 @@ describe('scheduleOnRestart', () => {
     })
     const decision = scheduleOnRestart({ savedSchedule, focusLogLines: [], settings, startTime })
     expect(decision.nextBreak).toEqual({
-      dueAt: startTime + postponeTime, breakType, breakNumber, postponesNumber: 1, postponesOfCurrentBreak: 1
+      dueAt: startTime + postponeTime, breakType, cyclePlace: cyclePlace({ breakNumber, postponesNumber: 1, postponesOfCurrentBreak: 1 }), keptBreak: null
     })
   })
 

@@ -243,11 +243,8 @@ class BreaksPlanner extends EventEmitter {
   _rememberBreakReplacedBySkip () {
     if (this.breakReplacedBySkip || this.plannedBreakType === null) return
     this.breakReplacedBySkip = {
-      cyclePlace: {
-        breakNumber: this.breakNumber,
-        postponesNumber: this.postponesNumber,
-        postponesOfCurrentBreak: this.postponesOfCurrentBreak
-      },
+      breakType: this.plannedBreakType,
+      cyclePlace: this._cyclePlace,
       // A showing break has no time left and is due at once.
       dueAt: Date.now() + Math.max(this.timeToNextBreak ?? 0, 0)
     }
@@ -342,24 +339,27 @@ class BreaksPlanner extends EventEmitter {
   _currentPoint () {
     const breakType = this.plannedBreakType
     if (breakType === null) return null
-    const counts = {
-      breakType,
+    const keptBreak = this.breakReplacedBySkip
+    const { reference, func } = this.scheduler
+    if (reference === 'finishMicrobreak' || reference === 'finishBreak') {
+      const startEventName = reference === 'finishMicrobreak' ? 'startMicrobreak' : 'startBreak'
+      return { breakType, cyclePlace: this._cyclePlace, keptBreak, reference: startEventName, func: () => this.emit(startEventName), timeLeft: 0 }
+    }
+    return { breakType, cyclePlace: this._cyclePlace, keptBreak, reference, func, timeLeft: Math.max(this.scheduler.timeLeft, 0) }
+  }
+
+  // Where the planned break sits in the mini/Long cycle and the postpones it has used.
+  get _cyclePlace () {
+    return {
       breakNumber: this.breakNumber,
       postponesNumber: this.postponesNumber,
       postponesOfCurrentBreak: this.postponesOfCurrentBreak
     }
-    const { reference, func } = this.scheduler
-    if (reference === 'finishMicrobreak' || reference === 'finishBreak') {
-      const eventName = reference === 'finishMicrobreak' ? 'startMicrobreak' : 'startBreak'
-      return { ...counts, reference: eventName, func: () => this.emit(eventName), timeLeft: 0 }
-    }
-    return { ...counts, reference, func, timeLeft: Math.max(this.scheduler.timeLeft, 0) }
   }
 
-  _resumeFrom ({ breakNumber, postponesNumber, postponesOfCurrentBreak, reference, func, timeLeft }) {
-    this.breakNumber = breakNumber
-    this.postponesNumber = postponesNumber
-    this.postponesOfCurrentBreak = postponesOfCurrentBreak
+  _resumeFrom ({ cyclePlace, keptBreak, reference, func, timeLeft }) {
+    Object.assign(this, cyclePlace)
+    this.breakReplacedBySkip = keptBreak
     this.scheduler = new Scheduler(func, Math.max(timeLeft, this._firstPollerAnswerMilliseconds), reference)
     this._planScheduler()
   }
@@ -407,9 +407,8 @@ class BreaksPlanner extends EventEmitter {
       nextBreak = {
         dueAt: new Date(writtenAtMilliseconds + point.timeLeft + warningMilliseconds).toISOString(),
         breakType: point.breakType,
-        breakNumber: point.breakNumber,
-        postponesNumber: point.postponesNumber,
-        postponesOfCurrentBreak: point.postponesOfCurrentBreak
+        cyclePlace: point.cyclePlace,
+        keptBreak: point.keptBreak && { ...point.keptBreak, dueAt: new Date(point.keptBreak.dueAt).toISOString() }
       }
     }
     return { writtenAt: new Date(writtenAtMilliseconds).toISOString(), nextBreak }
@@ -417,11 +416,10 @@ class BreaksPlanner extends EventEmitter {
 
   // Plans a break due at a clock time. Its kind follows from its cycle position, which the
   // restart rule has checked against the saved kind.
-  restoreNextBreak ({ dueAt, breakNumber, postponesNumber, postponesOfCurrentBreak }) {
+  restoreNextBreak ({ dueAt, cyclePlace, keptBreak }) {
     if (this.scheduler) this.scheduler.cancel()
-    this.breakNumber = breakNumber
-    this.postponesNumber = postponesNumber
-    this.postponesOfCurrentBreak = postponesOfCurrentBreak
+    Object.assign(this, cyclePlace)
+    this.breakReplacedBySkip = keptBreak
     this._planBreakIn(Math.max(dueAt - Date.now(), 0))
   }
 
