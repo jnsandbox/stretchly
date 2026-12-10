@@ -307,12 +307,12 @@ export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, i
     container.append(cell(`An estimate, with ${estimates.join(' and ')}. The export books the day once Start and End are typed.`, 'empty', 'note'))
   }
   if (dayTotal.handSetAndCallsExceed) {
-    container.append(cell('Hand-set hours and calls add up to more than the day total, so the other tasks get nothing.', 'empty', 'warning'))
+    container.append(cell('Typed hours and calls add up to more than the day total, so the other tasks get nothing.', 'empty', 'warning'))
   }
-  if (dayTotal.bookedToNoTask) {
+  if (dayTotal.noTaskHours > 0) {
     const anyHandSet = tasks.some(task => task.handSetHours !== null)
-    const unbookedTasks = anyHandSet ? 'no task without hand-set hours' : 'no task picked for an entry'
-    container.append(cell(`Not booked to any task: ${unbookedTasks} had focus outside calls between Start and End.`, 'empty', 'warning'))
+    const unbookedTasks = anyHandSet ? 'no task without typed hours' : 'no task picked for an entry'
+    container.append(cell(`${bookedText(dayTotal.noTaskHours)} of the day is not booked to any task, because ${unbookedTasks} had focus outside calls. Pick a task for an entry, or type the hours into Booked.`, 'empty', 'warning'))
   }
 }
 

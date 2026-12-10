@@ -796,7 +796,7 @@ describe('the task-hours day total and booked hours', () => {
 
     const exceeding = module.dayResult()
     expect(bookedHoursPerTask(exceeding)).toEqual({ Analysis: 4, Tooling: 2.5, Reading: 0 })
-    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetAndCallsExceed: true, bookedToNoTask: false })
+    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetAndCallsExceed: true, noTaskHours: 0 })
   })
 
   it('takes booked hours as minutes, hours with minutes or bare hours, kept as the nearest quarter hour', async () => {
@@ -846,11 +846,33 @@ describe('the task-hours day total and booked hours', () => {
     module.setStart({ date, start: '08:00' })
     module.setEnd({ date, end: '12:00' })
     const unbooked = module.dayResult()
-    expect(unbooked.dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: true })
+    expect(unbooked.dayTotal).toMatchObject({ bookedHours: 4, noTaskHours: 4 })
     expect(bookedHoursPerTask(unbooked)).toEqual({ Tooling: 0 })
 
     module.assign({ date, entry: 'Terminal', task: unbooked.tasks[0].id })
-    expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, bookedToNoTask: false })
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, noTaskHours: 0 })
+  })
+
+  it('gives the hours of the day booked to no task, less calls and typed hours', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'brave-browser.desktop', 'Standup | Jitsi Meet - Brave'),
+      focus('08:30:00', 2, 'org.gnome.Terminal.desktop', 'bash')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Brave · Jitsi', task: module.addTask({ description: 'Meetings' }).id })
+    const tooling = module.addTask({ description: 'Tooling' })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '12:00' })
+    // The half-hour call books its own length, and the rest has no task with focus outside calls.
+    expect(module.dayResult().dayTotal).toMatchObject({ bookedHours: 4, noTaskHours: 3.5 })
+
+    module.setBookedHours({ date, task: tooling.id, hours: '2.5' })
+    expect(module.dayResult().dayTotal).toMatchObject({ noTaskHours: 1 })
+
+    module.setBookedHours({ date, task: tooling.id, hours: '' })
+    module.assign({ date, entry: 'Terminal', task: tooling.id })
+    expect(module.dayResult().dayTotal).toMatchObject({ noTaskHours: 0 })
   })
 })
 
