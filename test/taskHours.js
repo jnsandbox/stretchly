@@ -748,7 +748,7 @@ describe('the task-hours day total and booked hours', () => {
     // 3h stays for Tooling and Reading, split by their equal focus.
     expect(bookedHoursPerTask(handSet)).toEqual({ Analysis: 3, Tooling: 1.5, Reading: 1.5 })
     expect(handSet.tasks.map(task => task.handSetHours)).toEqual([3, null, null])
-    expect(handSet.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: false })
+    expect(handSet.dayTotal).toMatchObject({ bookedHours: 6, handSetAndCallsExceed: false })
   })
 
   it('returns a task to its share of the day total once its hand-set hours are cleared', async () => {
@@ -796,7 +796,7 @@ describe('the task-hours day total and booked hours', () => {
 
     const exceeding = module.dayResult()
     expect(bookedHoursPerTask(exceeding)).toEqual({ Analysis: 4, Tooling: 2.5, Reading: 0 })
-    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: true, bookedToNoTask: false })
+    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetAndCallsExceed: true, bookedToNoTask: false })
   })
 
   it('refuses booked hours that are not a number and keeps the ones stored', async () => {
@@ -1190,7 +1190,7 @@ describe('the task-hours calls', () => {
     expect(result.calls).toMatchObject([{ name: 'Standup', seconds: 1500 }])
     // The 25-minute call books 0.5 h; the other 2.5 h go 65 to 15 minutes of focus.
     expect(bookedHoursPerTask(result)).toEqual({ Meetings: 1, Tooling: 2 })
-    expect(result.dayTotal).toMatchObject({ bookedHours: 3, handSetExceeds: false })
+    expect(result.dayTotal).toMatchObject({ bookedHours: 3, handSetAndCallsExceed: false })
   })
 
   it('adds up a task\'s calls before rounding, lets hand-set hours replace them, and warns when calls and hand-set hours exceed the day', async () => {
@@ -1217,7 +1217,7 @@ describe('the task-hours calls', () => {
     module.setBookedHours({ date, task: tooling.id, hours: '1' })
     const exceeding = module.dayResult()
     expect(bookedHoursPerTask(exceeding)).toEqual({ Meetings: 0.25, Tooling: 1 })
-    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 1, handSetExceeds: true })
+    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 1, handSetAndCallsExceed: true })
   })
 
   it('reads an earlier day\'s calls from that day\'s lines only, ending a call still open at its midnight', async () => {
