@@ -41,6 +41,11 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+const terminalAppId = 'org.gnome.Terminal.desktop'
+// A terminal's title follows its working folder or running command, so its windows are
+// told apart by window, and only one used for a while is worth a task of its own.
+const shortestListedTerminalWindowSeconds = 5 * 60
+const otherWindowsName = 'other windows'
 // The entry gathering Brave pages too short to be entries, and its line for pages too short to list.
 export const otherTabsEntryName = 'Brave · other tabs'
 const shorterTabsName = 'shorter tabs'
@@ -327,6 +332,43 @@ export function tabPart (focusedWindow) {
   return { name: bravePageTitle(focusedWindow.title), restName: shorterTabsName }
 }
 
+// The terminal window a window is, keyed by the window so its choice holds while its title
+// changes, with the line the entry gathers unlisted windows on; null for any other window.
+export function terminalWindowPart (focusedWindow) {
+  if (focusedWindow.appId !== terminalAppId) return null
+  return { name: terminalWindowKey(focusedWindow.windowId), restName: otherWindowsName }
+}
+
+function terminalWindowKey (windowId) {
+  return `window ${windowId}`
+}
+
+// Each terminal window of 5 minutes or more as a part named by the title it had longest,
+// numbered when windows share one, then the rest on one line. With none that long the total
+// stands alone.
+function terminalWindowParts (terminalWindows, totalSeconds) {
+  const listed = [...terminalWindows]
+    .filter(([, terminalWindow]) => terminalWindow.seconds >= shortestListedTerminalWindowSeconds)
+    .map(([windowId, { seconds, secondsPerTitle }]) => {
+      let longestTitle = null
+      for (const [title, titleSeconds] of secondsPerTitle) {
+        if (longestTitle === null || titleSeconds > secondsPerTitle.get(longestTitle)) longestTitle = title
+      }
+      return { key: terminalWindowKey(windowId), title: longestTitle, seconds }
+    })
+  if (listed.length === 0) return []
+  // In order of first focus, so the first window with a title keeps it plain.
+  const windowsPerTitle = new Map()
+  const parts = listed.map(({ key, title, seconds }) => {
+    const sameTitleCount = (windowsPerTitle.get(title) || 0) + 1
+    windowsPerTitle.set(title, sameTitleCount)
+    return { name: sameTitleCount === 1 ? title : `${title} (${sameTitleCount})`, key, seconds }
+  }).sort((first, second) => second.seconds - first.seconds)
+  const restSeconds = totalSeconds - parts.reduce((total, part) => total + part.seconds, 0)
+  if (restSeconds >= shortestListedSeconds) parts.push({ name: otherWindowsName, seconds: restSeconds })
+  return parts
+}
+
 function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
 }
@@ -377,6 +419,7 @@ function rankedUsage (windows) {
   const secondsPerEntry = new Map()
   const secondsPerTab = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
+  const terminalWindowsPerEntry = new Map()
   const names = usageEntryNames(windows)
   windows.forEach((focusedWindow, index) => {
     const name = names[index]
@@ -387,6 +430,13 @@ function rankedUsage (windows) {
       addSeconds(sitePartSecondsByName, site.partOf(bravePageTitle(focusedWindow.title)), focusedWindow.seconds)
     } else if (name === otherTabsEntryName) {
       addSeconds(secondsPerTab, bravePageTitle(focusedWindow.title), focusedWindow.seconds)
+    } else if (focusedWindow.appId === terminalAppId) {
+      if (!terminalWindowsPerEntry.has(name)) terminalWindowsPerEntry.set(name, new Map())
+      const terminalWindows = terminalWindowsPerEntry.get(name)
+      const terminalWindow = terminalWindows.get(focusedWindow.windowId) || { seconds: 0, secondsPerTitle: new Map() }
+      terminalWindow.seconds += focusedWindow.seconds
+      addSeconds(terminalWindow.secondsPerTitle, focusedWindow.title || '', focusedWindow.seconds)
+      terminalWindows.set(focusedWindow.windowId, terminalWindow)
     }
     addSeconds(secondsPerEntry, name, focusedWindow.seconds)
   })
@@ -394,7 +444,9 @@ function rankedUsage (windows) {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
     const parts = name === otherTabsEntryName
       ? listedParts(shorterTabsName, secondsPerTab, seconds)
-      : site ? listedParts(site.restName, secondsPerSitePart.get(name), seconds) : []
+      : site
+        ? listedParts(site.restName, secondsPerSitePart.get(name), seconds)
+        : terminalWindowsPerEntry.has(name) ? terminalWindowParts(terminalWindowsPerEntry.get(name), seconds) : []
     return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }

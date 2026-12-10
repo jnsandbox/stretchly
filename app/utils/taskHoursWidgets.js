@@ -4,7 +4,7 @@
 const notWork = 'not-work'
 const noChoice = ''
 
-// Workspaces, Brave sites and Other whose chats, parts or entries are unfolded, kept across redraws.
+// Workspaces, Brave sites, Terminal and Other whose chats, parts, windows or entries are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
 // Set while a task typed into the Add task field is saved, so the redrawn field takes the
 // cursor back for the next task.
@@ -315,10 +315,11 @@ export function drawUsage (usage, result, actions) {
     usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
-      // An entry under Other is assigned by its own name, like a listed entry.
+      // An entry under Other is assigned by its own name, like a listed entry, and a terminal
+      // window by its key, since its name follows its title.
       const choice = entry.chats
         ? { date: result.date, entry: entry.name, chat: child.name }
-        : entry.parts ? { date: result.date, entry: entry.name, part: child.name } : { date: result.date, entry: child.name }
+        : entry.parts ? { date: result.date, entry: entry.name, part: child.key ?? child.name } : { date: result.date, entry: child.name }
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
