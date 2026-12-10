@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, entryName, extensionQuestion, firstInputClock, focusStretches,
-  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart, stretchlyAppIds,
-  vsCodeAppIds, vsCodeTab
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart, stretchlyAppIds,
+  tabPart, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -71,7 +71,7 @@ function secondsPerChatPerEntry (stretches, entryNames, chatTitles) {
   return chatsPerEntry
 }
 
-// The task picked for the listed chat or site part a stretch belongs to, else for its
+// The task picked for the listed chat, site part or page a stretch belongs to, else for its
 // entry; null for time on the Other line.
 function taskOfStretch (stretch, entry, chatTitle) {
   if (!entry || !('task' in entry)) return null
@@ -79,8 +79,8 @@ function taskOfStretch (stretch, entry, chatTitle) {
   if (entry.chats && chatTitle !== null) {
     child = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
   } else if (entry.parts) {
-    const part = sitePart(stretch)
-    // A site's parts too short to list are gathered on its rest line.
+    const part = sitePart(stretch) || tabPart(stretch)
+    // Parts too short to list are gathered on the entry's rest line.
     child = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
   }
   return child && child.task !== null ? child.task : entry.task
@@ -370,7 +370,11 @@ export default class TaskHours {
     const chatTitles = chatPerStretch(stretches, entryNames)
     const chatsPerEntry = secondsPerChatPerEntry(stretches, entryNames, chatTitles)
 
-    const entries = listedEntries(stretches).map(({ name, seconds, parts }) => {
+    const listed = listedEntries(stretches)
+    const otherTabs = listed.find(entry => entry.name === otherTabsEntryName)
+    // The listed entry each stretch books to: a Brave page too short to be an entry books to other tabs.
+    const bookedEntryNames = entryNames.map(name => otherTabs && otherTabs.gatheredEntryNames.has(name) ? otherTabsEntryName : name)
+    const entries = listed.map(({ name, seconds, parts }) => {
       const entry = { name, seconds, duration: durationText(seconds) }
       if (name === otherEntryName) return entry
       const entryAssignment = assignments[name] || emptyAssignment()
@@ -380,6 +384,9 @@ export default class TaskHours {
         .sort((first, second) => second.seconds - first.seconds)
       if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
       if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
+      // What a chat, part or page without a task of its own follows.
+      if (entry.chats) entry.childrenFollow = 'workspace'
+      else if (entry.parts) entry.childrenFollow = name === otherTabsEntryName ? 'other tabs' : 'site'
       return entry
     })
 
@@ -448,7 +455,7 @@ export default class TaskHours {
     stretches.forEach((stretch, index) => {
       // Stretchly's own windows are no entry, so their time is on no task either.
       if (stretchlyAppIds.has(stretch.appId)) return
-      const task = taskOfStretch(stretch, entryByName.get(entryNames[index]), chatTitles[index])
+      const task = taskOfStretch(stretch, entryByName.get(bookedEntryNames[index]), chatTitles[index])
       const { from, until } = stretchInterval(stretch)
       for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
     })

@@ -13,10 +13,10 @@ const braveAppId = 'brave-browser.desktop'
 // Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
 // a break or in the Tasks and time view is not time on any task.
 export const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
-// Tasks and time lists a site's parts from a minute, so each can take a task; the break window
-// lists only the longer ones.
-const sitePartSeconds = 60
-const breakWindowSitePartSeconds = 5 * 60
+// Tasks and time lists a site's parts and the pages under other tabs from a minute, so each
+// can take a task; the break window lists only the longer site parts.
+const tasksAndTimeShortestPartSeconds = 60
+const breakWindowShortestPartSeconds = 5 * 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
 const braveSites = [
@@ -42,6 +42,9 @@ const braveSites = [
   }
 ]
 const listedEntryCount = 15
+// The entry gathering Brave pages too short to be entries, and its line for pages too short to list.
+export const otherTabsEntryName = 'Brave · other tabs'
+const shorterTabsName = 'shorter tabs'
 // The line that sums every entry too short or too far down to be listed.
 export const otherEntryName = 'Other'
 // Also the time a Brave page outside the known sites needs to be an entry of its own.
@@ -329,6 +332,13 @@ function braveSitePage (focusedWindow) {
   return site ? { site, pageTitle } : null
 }
 
+// The page a Brave window outside the known sites shows, as a part of `Brave · other tabs`
+// with that entry's line for unlisted pages; null for any other window.
+export function tabPart (focusedWindow) {
+  if (focusedWindow.appId !== braveAppId || braveSitePage(focusedWindow)) return null
+  return { name: bravePageTitle(focusedWindow.title), restName: shorterTabsName }
+}
+
 function braveSiteEntryName (site) {
   return `Brave · ${site.name}`
 }
@@ -361,10 +371,11 @@ function addSeconds (secondsPerEntry, name, seconds) {
 
 // Ranks the time per entry: one entry per app, with VS Code split by workspace, Brave
 // split by site where known, and other Brave pages of 10 minutes or more on their own.
-function rankedUsage (windows, shortestSitePartSeconds) {
+function rankedUsage (windows, shortestPartSeconds) {
   const desktopNames = new Map()
   const secondsPerEntry = new Map()
   const secondsPerBravePage = new Map()
+  const pageTitlePerBravePage = new Map()
   const secondsPerSitePart = new Map(braveSites.map(site => [braveSiteEntryName(site), new Map()]))
   for (const focusedWindow of windows) {
     if (stretchlyAppIds.has(focusedWindow.appId)) continue
@@ -376,28 +387,42 @@ function rankedUsage (windows, shortestSitePartSeconds) {
       addSeconds(sitePartSecondsByName, site.partOf(pageTitle), focusedWindow.seconds)
     }
     const isBravePage = focusedWindow.appId === braveAppId && !sitePartSecondsByName
+    if (isBravePage) pageTitlePerBravePage.set(name, bravePageTitle(focusedWindow.title))
     addSeconds(isBravePage ? secondsPerBravePage : secondsPerEntry, name, focusedWindow.seconds)
   }
+  const secondsPerTab = new Map()
+  // The entries gathered on other tabs, so a stretch on one of them finds that entry.
+  const gatheredEntryNames = new Set()
   for (const [name, seconds] of secondsPerBravePage) {
-    addSeconds(secondsPerEntry, seconds >= listedEntrySeconds ? name : 'Brave · other tabs', seconds)
+    if (seconds >= listedEntrySeconds) {
+      addSeconds(secondsPerEntry, name, seconds)
+    } else {
+      addSeconds(secondsPerEntry, otherTabsEntryName, seconds)
+      secondsPerTab.set(pageTitlePerBravePage.get(name), seconds)
+      gatheredEntryNames.add(name)
+    }
   }
   return [...secondsPerEntry].map(([name, seconds]) => {
+    if (name === otherTabsEntryName) {
+      const parts = listedParts(shorterTabsName, secondsPerTab, seconds, shortestPartSeconds)
+      return parts.length > 0 ? { name, seconds, parts, gatheredEntryNames } : { name, seconds, gatheredEntryNames }
+    }
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-    const parts = site ? listedSiteParts(site, secondsPerSitePart.get(name), seconds, shortestSitePartSeconds) : []
+    const parts = site ? listedParts(site.restName, secondsPerSitePart.get(name), seconds, shortestPartSeconds) : []
     return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's parts of `shortestSitePartSeconds` or more, then the rest on one line. With none
-// that long the site's total stands alone.
-function listedSiteParts (site, secondsPerPart, siteSeconds, shortestSitePartSeconds) {
+// A site's or other tabs' parts of `shortestPartSeconds` or more, then the rest on one
+// line. With none that long the total stands alone.
+function listedParts (restName, secondsPerPart, totalSeconds, shortestPartSeconds) {
   const listed = [...secondsPerPart]
-    .filter(([name, seconds]) => name !== null && seconds >= shortestSitePartSeconds)
+    .filter(([name, seconds]) => name !== null && seconds >= shortestPartSeconds)
     .map(([name, seconds]) => ({ name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
-  const restSeconds = siteSeconds - listed.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: site.restName, seconds: restSeconds })
+  const restSeconds = totalSeconds - listed.reduce((total, part) => total + part.seconds, 0)
+  if (restSeconds >= 60) listed.push({ name: restName, seconds: restSeconds })
   return listed
 }
 
@@ -409,16 +434,19 @@ function withDuration ({ name, seconds, parts }) {
 
 // Returns the entries Tasks and time and the break window list, in seconds: the top 15 of 10 minutes or more,
 // then the rest as Other once it reaches a minute, since durations round down to whole minutes.
-export function listedEntries (windows, { shortestSitePartSeconds = sitePartSeconds } = {}) {
-  const ranked = rankedUsage(windows, shortestSitePartSeconds)
+export function listedEntries (windows, { shortestPartSeconds = tasksAndTimeShortestPartSeconds } = {}) {
+  const ranked = rankedUsage(windows, shortestPartSeconds)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
   const restSeconds = ranked.filter(entry => !listed.includes(entry)).reduce((total, entry) => total + entry.seconds, 0)
   if (restSeconds >= 60) listed.push({ name: otherEntryName, seconds: restSeconds })
   return listed
 }
 
+// The break window lists no pages under other tabs.
 function listedUsage (windows) {
-  return listedEntries(windows, { shortestSitePartSeconds: breakWindowSitePartSeconds }).map(withDuration)
+  return listedEntries(windows, { shortestPartSeconds: breakWindowShortestPartSeconds })
+    .map(entry => entry.name === otherTabsEntryName ? { name: entry.name, seconds: entry.seconds } : entry)
+    .map(withDuration)
 }
 
 export function durationText (seconds) {
