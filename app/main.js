@@ -1374,11 +1374,11 @@ function createTasksAndTimeWindow () {
     autoHideMenuBar: true,
     show: false,
     icon: windowIconPath(),
-    width: 760,
-    height: Math.min(720, Math.round(maxHeight)),
-    x: displayManager.getDisplayX(-1, 760),
-    y: displayManager.getDisplayY(-1, 720),
-    backgroundColor: '#EDEDED',
+    width: 920,
+    height: Math.min(820, Math.round(maxHeight)),
+    x: displayManager.getDisplayX(-1, 920),
+    y: displayManager.getDisplayY(-1, 820),
+    backgroundColor: settings.get('mainColor'),
     webPreferences: {
       preload: join(__dirname, './tasks-time-preload.mjs'),
       sandbox: false

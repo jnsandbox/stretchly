@@ -264,7 +264,7 @@ export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, i
   container.replaceChildren()
   if (dayTotal.incomplete) {
     const missing = isToday ? 'until Start is typed or the log has a first input today, with End after Start' : 'until Start and End are typed, with End after Start'
-    container.append(cell(`Books nothing ${missing}.`, 'empty', 'incomplete'))
+    container.append(cell(`Books nothing ${missing}.`, 'empty', 'note'))
     return
   }
   container.append(
@@ -280,15 +280,15 @@ export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, i
       estimated.start === null ? null : `Start as the first input, ${estimated.start}`,
       estimated.end === null ? null : `End as now, ${estimated.end}`
     ].filter(estimate => estimate !== null)
-    container.append(cell(`An estimate, with ${estimates.join(' and ')}. The export books the day once Start and End are typed.`, 'empty', 'incomplete'))
+    container.append(cell(`An estimate, with ${estimates.join(' and ')}. The export books the day once Start and End are typed.`, 'empty', 'note'))
   }
   if (dayTotal.handSetExceeds) {
-    container.append(cell('Hand-set booked hours add up to more than the day total, so the other tasks get nothing.', 'empty', 'incomplete'))
+    container.append(cell('Hand-set booked hours add up to more than the day total, so the other tasks get nothing.', 'empty', 'warning'))
   }
   if (dayTotal.bookedToNoTask) {
     const anyHandSet = tasks.some(task => task.handSetHours !== null)
     const unbookedTasks = anyHandSet ? 'no task without hand-set hours' : 'no task picked for an entry'
-    container.append(cell(`Not booked to any task: ${unbookedTasks} had focus between Start and End.`, 'empty', 'incomplete'))
+    container.append(cell(`Not booked to any task: ${unbookedTasks} had focus between Start and End.`, 'empty', 'warning'))
   }
 }
 

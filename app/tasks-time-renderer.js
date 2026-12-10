@@ -221,7 +221,17 @@ function drawHoursExport () {
   }
 }
 
+// The view takes the Long break window's colour, read again on focus so a colour picked in
+// Preferences shows when the view is next brought forward.
+async function applyMainColor () {
+  const mainColor = await window.settings.get('mainColor')
+  document.body.style.backgroundColor = mainColor
+  document.body.style.setProperty('--main-background', mainColor)
+  document.body.classList.toggle('ffffff', mainColor.toLowerCase() === '#ffffff')
+}
+
 window.onload = () => {
+  applyMainColor()
   drawHoursExport()
   document.ondragover = event => event.preventDefault()
   document.ondrop = event => event.preventDefault()
@@ -231,4 +241,5 @@ window.onload = () => {
   })
   // Focus time keeps growing while the window is open, so coming back to it redraws.
   window.addEventListener('focus', actions.redraw)
+  window.addEventListener('focus', applyMainColor)
 }
