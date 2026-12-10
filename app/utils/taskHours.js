@@ -104,8 +104,6 @@ function stretchInterval (stretch) {
   return { from: stretch.startTime, until: stretch.startTime + stretch.seconds * 1000 }
 }
 
-const minimumCallSeconds = 60
-
 // Jitsi room names are case-insensitive, and a room shows as its lowercase address while
 // its page loads.
 function callIdentity (room) {
@@ -118,6 +116,10 @@ function roomChoice (assignedParts, call) {
   const spelling = Object.keys(assignedParts).find(part => callIdentity(part) === call.identity)
   return spelling === undefined ? null : assignedParts[spelling]
 }
+
+// A room name half typed into the address bar shows as a room for seconds, so a shorter
+// call is not proposed.
+const minimumCallSeconds = 60
 
 // A call runs to the end of its last focus, since a focused tab may log nothing new. The
 // last spelling seen names a room, because the page title replaces its address.
@@ -570,13 +572,13 @@ export default class TaskHours {
           task: roomChoice(assignedParts, call) ?? taskOfStretch(call.window, jitsiEntryName, null, entryByName)
         }
       })
+      // An edited call keeps its row so its edit can be undone.
+      .filter(call => call.edited || intervalsSeconds(workingIntervals(call.bookedFrom, call.bookedUntil, lockedOrSuspended)) >= minimumCallSeconds)
     const claimed = []
     const callSegments = []
     const secondsPerCall = new Map()
     for (const call of [...calls].sort((first, second) => second.bookedFrom - first.bookedFrom)) {
       const segments = workingIntervals(call.bookedFrom, call.bookedUntil, [...claimed, ...lockedOrSuspended])
-      // A room name half typed into the address bar shows for seconds; an edited call stays so its edit can be undone.
-      if (!call.edited && intervalsSeconds(segments) < minimumCallSeconds) continue
       claimed.push({ from: call.bookedFrom, until: call.bookedUntil })
       secondsPerCall.set(call.identity, intervalsSeconds(segments))
       callSegments.push(...segments.map(segment => ({ ...segment, task: call.task })))
@@ -584,7 +586,7 @@ export default class TaskHours {
     return {
       callIntervals: claimed,
       callSegments: callSegments.sort((first, second) => first.from - second.from),
-      calls: calls.filter(call => secondsPerCall.has(call.identity)).map(call => {
+      calls: calls.map(call => {
         const seconds = secondsPerCall.get(call.identity)
         return {
           name: call.name,
