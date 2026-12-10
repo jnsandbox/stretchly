@@ -65,8 +65,9 @@ export function cell (text, ...classNames) {
   return element
 }
 
-// Start is only ever what was typed; the log's first input stays a hint beside it, saying
-// when today is booked from it. Without `typing` the window takes no keyboard focus, so Start shows as text.
+// The field holds only what was typed. Today an empty Start is estimated as the log's first
+// input, which the hint says; on an earlier day the first input is only a hint. Without
+// `typing` the window takes no keyboard focus, so Start shows as text.
 export function drawStart (container, result, actions, { typing = true } = {}) {
   const hint = result.estimated.start !== null
     ? `first input ${result.estimated.start}, estimated until Start is typed`
@@ -159,10 +160,12 @@ function longDate (date) {
   return new Date(`${date}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds, noTaskDuration }, actions, { editable }) {
+export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions, { editable }) {
   totals.replaceChildren()
+  // Unassigned time is spread over the tasks, so it has no booked value of its own.
+  const noTaskRow = noTaskSeconds > 0 ? [cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'), cell('', 'done')] : []
   if (tasks.length === 0) {
-    totals.append(cell(editable ? 'No tasks yet. Type one into a task picker below.' : 'No tasks yet. New tasks are typed in Tasks and time.', 'empty'))
+    totals.append(cell(editable ? 'No tasks yet. Type one into a task picker below.' : 'No tasks yet. New tasks are typed in Tasks and time.', 'empty'), ...noTaskRow)
     return
   }
   totals.append(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'), cell('', 'heading'))
@@ -185,15 +188,15 @@ export function drawTaskTotals (totals, { date, tasks, notWorkDuration, notWorkS
     }
   }
   if (notWorkSeconds > 0) totals.append(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'), cell('', 'done'))
-  // Unassigned time is spread over the tasks, so it has no booked value of its own.
-  totals.append(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'), cell('', 'done'))
+  totals.append(...noTaskRow)
 }
 
 // The booked day total, with the parts it is made of where `withParts` is set.
-export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated }, { withParts }) {
+export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, isToday }, { withParts }) {
   container.replaceChildren()
   if (dayTotal.incomplete) {
-    container.append(cell('Books nothing until Start and End are set, with End after Start. End is typed in Tasks and time.', 'empty', 'incomplete'))
+    const missing = isToday ? 'until Start is typed or the log has a first input today, with End after Start' : 'until Start and End are typed, with End after Start'
+    container.append(cell(`Books nothing ${missing}. Start and End are typed in Tasks and time.`, 'empty', 'incomplete'))
     return
   }
   if (withParts) {
