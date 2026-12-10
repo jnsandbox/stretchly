@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, extensionQuestion, firstInputClock, focusStretches,
-  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart, stretchlyAppIds,
-  usageEntryNames, vsCodeAppIds, vsCodeTab
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart,
+  stretchlyAppIds, tabPart, usageEntryNames, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
 
@@ -72,7 +72,7 @@ function secondsPerChatPerEntry (stretches, entryNames, chatTitles) {
   return chatsPerEntry
 }
 
-// The task picked for the listed chat or site part a stretch belongs to, else for its
+// The task picked for the listed chat, site part or page a stretch belongs to, else for its
 // entry. An entry under Other takes its own task, else Other's, and none of its chats or
 // parts; one too short to show on Other's rows takes Other's.
 function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
@@ -88,8 +88,8 @@ function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
   if (entry.chats && chatTitle !== null) {
     chatOrPart = entry.chats.find(chat => chatIdentity(chat.name) === chatIdentity(chatTitle))
   } else if (entry.parts) {
-    const part = sitePart(stretch)
-    // A site's parts too short to list are gathered on its rest line.
+    const part = sitePart(stretch) || tabPart(stretch)
+    // Parts too short to list are gathered on the entry's rest line.
     chatOrPart = entry.parts.find(listed => listed.name === part.name) || entry.parts.find(listed => listed.name === part.restName)
   }
   return chatOrPart && chatOrPart.task !== null ? chatOrPart.task : entry.task
@@ -385,20 +385,18 @@ export default class TaskHours {
         entry.children = children
           .filter(child => child.seconds >= listedEntryUnderOtherSeconds)
           .map(child => ({ ...child, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
-        if (entry.children.length > 0) entry.childKind = 'entry'
+        // What an entry under Other without a task of its own follows.
+        if (entry.children.length > 0) entry.childrenFollow = 'Other'
         return entry
       }
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= listedChatSeconds)
         .sort((first, second) => second.seconds - first.seconds)
-      if (chats.length > 0) {
-        entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
-        entry.childKind = 'chat'
-      }
-      if (parts) {
-        entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
-        entry.childKind = 'part'
-      }
+      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
+      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
+      // What a chat, part or page without a task of its own follows.
+      if (entry.chats) entry.childrenFollow = 'workspace'
+      else if (entry.parts) entry.childrenFollow = name === otherTabsEntryName ? 'other tabs' : 'site'
       return entry
     })
 

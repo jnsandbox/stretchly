@@ -208,6 +208,36 @@ describe('the task-hours day result', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1280, Design: 180 })
   })
 
+  it('lists the pages under Brave · other tabs from a minute and books a page to its own task, the other pages to the entry\'s', async () => {
+    const brave = (clock, title) => retitle(clock, 1, 'brave-browser.desktop', `${title} - Brave`)
+    await writeFocusLog([
+      focus('08:00:00', 1, 'brave-browser.desktop', 'Attention is all you need - Brave'),
+      brave('08:05:00', 'Vitest docs'),
+      brave('08:09:00', 'Weather'),
+      brave('08:09:40', 'News'),
+      event('08:10:10', 'lock')
+    ])
+    const module = taskHours()
+    const research = module.createTask('Research')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Brave · other tabs', task: tooling.id })
+    module.assign({ date, entry: 'Brave · other tabs', part: 'Attention is all you need', task: research.id })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Brave · other tabs')).toMatchObject({
+      seconds: 610,
+      task: tooling.id,
+      childrenFollow: 'other tabs',
+      parts: [
+        { name: 'Attention is all you need', seconds: 300, task: research.id },
+        { name: 'Vitest docs', seconds: 240, task: null },
+        { name: 'shorter tabs', seconds: 70, duration: '1m', task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ Research: 300, Tooling: 310 })
+  })
+
   it('lists the entries under Other from a minute, each booked to its own task and otherwise to Other\'s task', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
@@ -231,7 +261,7 @@ describe('the task-hours day result', () => {
 
     const result = module.dayResult()
     const other = entryNamed(result, 'Other')
-    expect(other).toMatchObject({ task: meetings.id, childKind: 'entry' })
+    expect(other).toMatchObject({ task: meetings.id, childrenFollow: 'Other' })
     expect(other.children.map(({ name, task }) => ({ name, task }))).toEqual([
       { name: 'gedit', task: design.id },
       { name: 'Brave · Mattermost', task: null },

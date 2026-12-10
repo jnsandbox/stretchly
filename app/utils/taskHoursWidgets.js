@@ -7,13 +7,6 @@ const newTaskChoice = 'new-task'
 
 // Workspaces, Brave sites and Other whose chats, parts or entries are unfolded, kept across redraws.
 const unfoldedEntries = new Set()
-// Per kind of row inside an entry, as the day result names it: where the rows are, how one is
-// assigned, and what an unassigned one follows. An entry under Other is assigned by its own name.
-const childKinds = {
-  chat: { rows: entry => entry.chats, choice: (entry, child) => ({ entry: entry.name, chat: child.name }), followsLabel: 'As workspace' },
-  part: { rows: entry => entry.parts, choice: (entry, child) => ({ entry: entry.name, part: child.name }), followsLabel: 'As site' },
-  entry: { rows: entry => entry.children, choice: (entry, child) => ({ entry: child.name }), followsLabel: 'As Other' }
-}
 // A typed time of day that typing more cannot change, so it is stored as it is typed; shorter
 // forms such as `8` or `830` wait for Enter or leaving the field. The module checks hours and minutes.
 const completeTime = /^\s*(\d{1,2}[:.]\d{2}|\d{4})\s*$/
@@ -240,8 +233,7 @@ export function drawUsage (usage, result, actions) {
     return
   }
   for (const entry of result.entries) {
-    const childKind = entry.childKind ? childKinds[entry.childKind] : null
-    const children = childKind ? childKind.rows(entry) : []
+    const children = entry.chats || entry.parts || entry.children || []
     const foldable = children.length > 0
     const unfolded = !foldable || unfoldedEntries.has(entry.name)
     const nameCell = cell(foldable ? `${unfolded ? '▾' : '▸'} ${entry.name}` : entry.name, 'name')
@@ -257,10 +249,14 @@ export function drawUsage (usage, result, actions) {
     usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
+      // An entry under Other is assigned by its own name, like a listed entry.
+      const choice = entry.chats
+        ? { date: result.date, entry: entry.name, chat: child.name }
+        : entry.parts ? { date: result.date, entry: entry.name, part: child.name } : { date: result.date, entry: child.name }
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),
-        taskPicker(result.tasks, child.task, childKind.followsLabel, { date: result.date, ...childKind.choice(entry, child) }, actions)
+        taskPicker(result.tasks, child.task, `As ${entry.childrenFollow}`, choice, actions)
       )
     }
   }
