@@ -124,16 +124,16 @@ function bookedText (hours) {
   return `${hours.toFixed(2)} h`
 }
 
-// A hand-set value shows as typed; an empty field shows the proportional share greyed, and
-// emptying a field clears its hand-set value.
+// A hand-set value shows with its unit, as `1.25 h`; an empty field shows the proportional
+// share greyed, and emptying a field clears its hand-set value.
 function bookedHoursField (task, date, actions) {
   const field = document.createElement('input')
   field.type = 'text'
   field.classList.add('booked')
-  const storedText = task.handSetHours === null ? '' : String(task.handSetHours)
+  const storedText = task.handSetHours === null ? '' : bookedText(task.handSetHours)
   field.value = storedText
-  field.placeholder = task.bookedHours.toFixed(2)
-  field.title = 'Type hours to fix this task\'s booked hours; empty it to go back to its share.'
+  field.placeholder = bookedText(task.bookedHours)
+  field.title = 'Type hours or minutes, like 1h30, 45m or 1.5, to fix this task\'s booked hours; empty it to go back to its share.'
   let finished = false
   const save = () => {
     if (finished || field.value.trim() === storedText) return

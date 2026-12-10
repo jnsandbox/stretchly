@@ -799,14 +799,38 @@ describe('the task-hours day total and booked hours', () => {
     expect(exceeding.dayTotal).toMatchObject({ bookedHours: 6, handSetExceeds: true, bookedToNoTask: false })
   })
 
-  it('refuses booked hours that are not a number and keeps the ones stored', async () => {
+  it('takes booked hours as minutes, hours with minutes or bare hours, kept as the nearest quarter hour', async () => {
+    await writeFocusLog([])
+    const module = taskHours()
+    const tooling = module.addTask({ description: 'Tooling' })
+    const { date } = module.dayResult()
+    const handSetAfterTyping = (typed) => {
+      module.setBookedHours({ date, task: tooling.id, hours: typed })
+      return taskHours().dayResult().tasks[0].handSetHours
+    }
+    expect(handSetAfterTyping('33m')).toBe(0.5)
+    expect(handSetAfterTyping('1h30')).toBe(1.5)
+    expect(handSetAfterTyping('1h 30m')).toBe(1.5)
+    expect(handSetAfterTyping('1h')).toBe(1)
+    expect(handSetAfterTyping('0.5')).toBe(0.5)
+    expect(handSetAfterTyping('1,5')).toBe(1.5)
+    expect(handSetAfterTyping('2')).toBe(2)
+    expect(handSetAfterTyping('90m')).toBe(1.5)
+    expect(handSetAfterTyping('1.5h')).toBe(1.5)
+    // The form the field shows a stored value in.
+    expect(handSetAfterTyping('1.25 h')).toBe(1.25)
+  })
+
+  it('refuses booked hours that are not a time and keeps the ones stored', async () => {
     await writeFocusLog([])
     const module = taskHours()
     const tooling = module.addTask({ description: 'Tooling' })
     const { date } = module.dayResult()
     module.setBookedHours({ date, task: tooling.id, hours: '2' })
-    expect(() => module.setBookedHours({ date, task: tooling.id, hours: 'two' })).toThrow('not a number of hours')
-    expect(() => module.setBookedHours({ date, task: tooling.id, hours: '-1' })).toThrow('not a number of hours')
+    for (const typed of ['two', '-1', '1h75', '1:30', '30 minutes']) {
+      expect(() => module.setBookedHours({ date, task: tooling.id, hours: typed }))
+        .toThrow(`"${typed}" is not a time; type it like 1h30, 45m or 1.5.`)
+    }
     expect(module.dayResult().tasks[0].handSetHours).toBe(2)
   })
 
