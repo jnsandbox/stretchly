@@ -212,6 +212,21 @@ function appendUnbookedRows (row, { notWorkDuration, notWorkSeconds, noTaskDurat
   if (noTaskSeconds > 0) row(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
 }
 
+// The day line as centred lines, one per part, the break counts in smaller type. Without a
+// Start known only the counts are drawn.
+export function drawBreakDayLines (container, { since, soFar, breakCounts }) {
+  const line = (text, ...classNames) => {
+    const element = document.createElement('p')
+    element.textContent = text
+    element.classList.add('break-day-line', ...classNames)
+    return element
+  }
+  container.replaceChildren(
+    ...[since, soFar].filter(text => text !== null).map(text => line(text)),
+    line(breakCounts, 'break-counts')
+  )
+}
+
 // The break window's table takes no input, and books today so far: until End is typed,
 // as if the day ended now.
 export function drawBreakTaskTable (table, { tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds, focusDuration, dayTotal, estimated }) {

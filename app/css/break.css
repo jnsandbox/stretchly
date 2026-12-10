@@ -69,6 +69,20 @@ body.break-health-mode {
   margin-top: 60px;
 }
 
+/* The day line's parts stand on lines of their own, spaced apart so the line reads calmly. */
+.break-text > .break-day-line {
+  margin: 0;
+}
+
+.break-text > .break-day-line + .break-day-line {
+  margin-top: 16px;
+}
+
+.break-text > .break-counts {
+  font-size: 18px;
+  line-height: 26px;
+}
+
 /* The window takes no input, so nothing can be scrolled to: the content keeps inside its
    grid row, which centring would otherwise overflow at both ends, and the task table gives
    up its last lines when the rest leaves too little room. */

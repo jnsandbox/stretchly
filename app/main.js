@@ -980,8 +980,9 @@ function startBreak ({ startedEarly = false } = {}) {
   breakWins = []
   breakLog.noteBreakShown({ breakType: 'long', startedEarly })
 
-  const { headline, dayLine, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
-  const windowText = [headline, dayLine]
+  const { headline, dayLines, warning } = longBreakWindowText({ logFilePath: breakLog.logFilePath, workStartedAt: workStartedToday(), taskHoursDay: todaysTaskHours() })
+  // The window draws the day line where a text given on the command line would go.
+  const windowText = [headline, null]
   const idea = nextIdea ? (nextIdea.map((val, index) => val || windowText[index])) : windowText
   nextIdea = null
 
@@ -1016,7 +1017,7 @@ function startBreak ({ startedEarly = false } = {}) {
     }
     return [idea, startTime, breakDuration, strictMode,
       postponable, postponableDurationPercent,
-      calculateBackgroundColor(settings.get('mainColor')), danger, settings.get('breakHealthMode'), warning]
+      calculateBackgroundColor(settings.get('mainColor')), danger, settings.get('breakHealthMode'), warning, dayLines]
   })
 
   const contentDisplayId = displayManager.getContentDisplayId()
