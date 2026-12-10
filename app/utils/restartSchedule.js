@@ -61,9 +61,8 @@ export function scheduleOnRestart ({ savedSchedule, focusLogLines, settings, sta
   }
 }
 
-// A pause that ended while closed picks up where it left off from the time it ended. After
-// a break taken during it, breaks start over from its end, or from the end of a break found
-// after it.
+// Resumes a pause that ended while closed from its end; a break taken during or after it
+// starts breaks over from the later of the pause's end and that break's end.
 function breakAfterPauseEnded ({ endsAt, resumesFrom }, awayBreak, settings) {
   if (resumesFrom === null || awayBreak !== null) {
     return freshCycleAfter(settings, Math.max(endsAt, awayBreak?.endedAt ?? endsAt))
@@ -129,9 +128,8 @@ function usablePlannedBreak (savedBreak, settings) {
   return { ...kindAndPlace, keptBreak: { ...keptBreak, dueAt: keptDueAt } }
 }
 
-// A saved break's kind and cycle place, or null when garbled or of a kind its cycle position
-// no longer gives, since the planner works the kind out again from that position after a
-// warning or a postpone.
+// Null when garbled or of a kind its cycle position no longer gives, because the planner
+// works the kind out again from that position.
 function usableKindAndPlace (savedBreak, settings) {
   if (!savedBreak || typeof savedBreak !== 'object') return null
   const cyclePlace = usableCyclePlace(savedBreak.cyclePlace)

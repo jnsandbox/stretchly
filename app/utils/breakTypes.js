@@ -2,7 +2,7 @@
 export const settingsPrefixOfBreakType = { mini: 'microbreak', long: 'break' }
 export const breakTypeOfSettingsPrefix = { microbreak: 'mini', break: 'long' }
 
-// The settings prefix of the break at a place in the mini/Long cycle under these settings;
+// The settings prefix of the break at a place in the Mini/Long cycle under these settings;
 // undefined when both kinds are switched off.
 export function settingsPrefixAtCyclePosition (settings, breakNumber) {
   const shouldBreak = settings.get('break')
@@ -22,7 +22,7 @@ export function intervalBetweenBreaks (settings) {
   return settings.get('microbreak') ? miniBreakInterval : miniBreakInterval * (settings.get('breakInterval') + 1)
 }
 
-// The break planned first after a break ends: the first place in the mini/Long cycle, one
+// The break planned first after a break ends: the first place in the Mini/Long cycle, one
 // interval later. Null when both kinds are switched off, so no break is planned.
 export function firstBreakOfFreshCycle (settings) {
   const breakNumber = 1

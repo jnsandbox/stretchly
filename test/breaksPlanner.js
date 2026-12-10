@@ -123,8 +123,6 @@ describe('breaksPlanner', () => {
     expect(breakStarts).toEqual([['mini', true]])
   })
 
-  // A break started early shown again after a pause or a restart: its first showing wrote the
-  // started-early line.
   function recordStartArguments (planner) {
     const startArguments = []
     planner.on('startMicrobreak', (start) => startArguments.push(['mini', start]))
@@ -132,6 +130,8 @@ describe('breaksPlanner', () => {
     return startArguments
   }
 
+  // A break started early shown again after a pause or a restart: its first showing wrote the
+  // started-early line.
   it('starts a break started early shown again after a pause as started early and shown again', () => {
     breaksPlanner.on('resumeBreaks', () => breaksPlanner.resume())
     const startArguments = recordStartArguments(breaksPlanner)
@@ -376,7 +376,7 @@ describe('breaksPlanner', () => {
       loadedPlanner.clear()
     })
 
-    it('gives the same Long break and keeps its place in the mini/Long cycle', () => {
+    it('gives the same Long break and keeps its place in the Mini/Long cycle', () => {
       breaksPlanner.nextBreak()
       breaksPlanner.nextBreak()
       expect(breaksPlanner.plannedBreakType).toBe('long')
