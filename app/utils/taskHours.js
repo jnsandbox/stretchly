@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import log from 'electron-log/main.js'
 import {
   awaySpells, clockText, defaultFocusLogPath, durationText, extensionQuestion, firstInputClock, focusStretches,
-  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, otherTabsEntryName, readFocusLogSince, sitePart,
+  jitsiEntryName, jitsiRoomOf, listedEntries, mergedIntervals, otherEntryName, readFocusLogSince, sitePart,
   shortestListedSeconds, tabPart, terminalWindowPart, usageEntryNames, vsCodeAppIds, vsCodeTab
 } from './focusLogSummary.js'
 import { lineTime, padded } from './logLines.js'
@@ -88,7 +88,7 @@ function taskOfStretch (stretch, entryName, chatTitle, entryByName) {
   } else if (entry.parts) {
     const part = sitePart(stretch) || tabPart(stretch) || terminalWindowPart(stretch)
     // Parts too short to list are gathered on the entry's rest line.
-    chatOrPart = entry.parts.find(listed => partKey(listed) === part.name) || entry.parts.find(listed => listed.name === part.restName)
+    chatOrPart = entry.parts.find(listed => listed.key === part.key) || entry.parts.find(listed => listed.key === part.restKey)
   }
   return chatOrPart && chatOrPart.task !== null ? chatOrPart.task : entry.task
 }
@@ -410,13 +410,13 @@ export default class TaskHours {
     const chatTitles = chatPerStretch(stretches, entryNames)
     const chatsPerEntry = secondsPerChatPerEntry(stretches, entryNames, chatTitles)
 
-    const entries = listedEntries(stretches).map(({ name, seconds, parts, children }) => {
+    const entries = listedEntries(stretches).map(({ name, seconds, partsOf, parts, children }) => {
       const entryAssignment = assignments[name] || emptyAssignment()
       const entry = { name, seconds, duration: durationText(seconds), task: entryAssignment.task }
       if (children) {
         entry.children = children
           .filter(child => child.seconds >= shortestListedSeconds)
-          .map(child => ({ ...child, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
+          .map(child => ({ ...child, key: child.name, duration: durationText(child.seconds), task: assignments[child.name]?.task ?? null }))
         // What an entry under Other without a task of its own follows.
         if (entry.children.length > 0) entry.childrenFollow = 'Other'
         return entry
@@ -424,11 +424,12 @@ export default class TaskHours {
       const chats = [...(chatsPerEntry.get(name) || new Map()).values()]
         .filter(chat => chat.seconds >= shortestListedSeconds)
         .sort((first, second) => second.seconds - first.seconds)
-      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
-      if (parts) entry.parts = parts.map(part => ({ ...childWithTask(part, entryAssignment.parts, partKey(part)), ...(part.key && { key: part.key }) }))
+      // A chat is assigned by its title, which `assign` keys like the chat itself.
+      if (chats.length > 0) entry.chats = chats.map(chat => childWithTask({ ...chat, key: chat.name }, entryAssignment.chats, chatIdentity(chat.name)))
+      if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.key))
       // What a chat, part, page or terminal window without a task of its own follows.
       if (entry.chats) entry.childrenFollow = 'workspace'
-      else if (entry.parts) entry.childrenFollow = name === otherTabsEntryName ? 'other tabs' : parts.some(part => part.key) ? 'terminal' : 'site'
+      else if (entry.parts) entry.childrenFollow = partsOf
       return entry
     })
 
@@ -733,14 +734,9 @@ function setOrClearInDay (day, mapName, name, value) {
   if (Object.keys(values).length === 0) delete day[mapName]
 }
 
-// A terminal window's choice is stored under its window, since its name follows its title;
-// any other part's under its name.
-function partKey (part) {
-  return part.key ?? part.name
-}
-
-function childWithTask ({ name, seconds }, choices, choiceKey) {
-  return { name, seconds, duration: durationText(seconds), task: choices[choiceKey] ?? null }
+// `key` is what the windows pass to `assign` for the child; `storedKey` is what its choice is stored under.
+function childWithTask ({ name, key, seconds }, choices, storedKey) {
+  return { name, key, seconds, duration: durationText(seconds), task: choices[storedKey] ?? null }
 }
 
 function addSeconds (secondsPerTask, task, seconds) {

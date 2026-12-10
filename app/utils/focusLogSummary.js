@@ -310,11 +310,14 @@ function jitsiRoom (pageTitle) {
   return null
 }
 
-// The part of a known Brave site a window shows, such as a Mattermost chat, with the name
-// of the line its site gathers unlisted parts on; null for any other window.
+// A part's key is what its choice is stored under. A part a window shows is given by its
+// key and the key of the line its entry gathers unlisted parts on.
+
+// The part of a known Brave site a window shows, such as a Mattermost chat, keyed by its
+// name; null for any other window.
 export function sitePart (focusedWindow) {
   const shown = braveSitePage(focusedWindow)
-  return shown ? { name: shown.site.partOf(shown.pageTitle), restName: shown.site.restName } : null
+  return shown ? { key: shown.site.partOf(shown.pageTitle), restKey: shown.site.restName } : null
 }
 
 // The known Brave site a window shows, with its page title, or null for any other window.
@@ -326,17 +329,17 @@ function braveSitePage (focusedWindow) {
 }
 
 // The page a Brave window outside the known sites shows, as a part of `Brave · other tabs`
-// with that entry's line for unlisted pages; null for any other window.
+// keyed by its title; null for any other window.
 export function tabPart (focusedWindow) {
   if (focusedWindow.appId !== braveAppId || braveSitePage(focusedWindow)) return null
-  return { name: bravePageTitle(focusedWindow.title), restName: shorterTabsName }
+  return { key: bravePageTitle(focusedWindow.title), restKey: shorterTabsName }
 }
 
-// The terminal window a window is, keyed by the window so its choice holds while its title
-// changes, with the line the entry gathers unlisted windows on; null for any other window.
+// A terminal window as a part, keyed by the window so its choice holds while its title
+// changes; null for any other window.
 export function terminalWindowPart (focusedWindow) {
   if (focusedWindow.appId !== terminalAppId) return null
-  return { name: terminalWindowKey(focusedWindow.windowId), restName: otherWindowsName }
+  return { key: terminalWindowKey(focusedWindow.windowId), restKey: otherWindowsName }
 }
 
 function terminalWindowKey (windowId) {
@@ -365,7 +368,7 @@ function terminalWindowParts (terminalWindows, totalSeconds) {
     return { name: sameTitleCount === 1 ? title : `${title} (${sameTitleCount})`, key, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
   const restSeconds = totalSeconds - parts.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= shortestListedSeconds) parts.push({ name: otherWindowsName, seconds: restSeconds })
+  if (restSeconds >= shortestListedSeconds) parts.push({ name: otherWindowsName, key: otherWindowsName, seconds: restSeconds })
   return parts
 }
 
@@ -442,25 +445,25 @@ function rankedUsage (windows) {
   })
   return [...secondsPerEntry].map(([name, seconds]) => {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
-    const parts = name === otherTabsEntryName
-      ? listedParts(shorterTabsName, secondsPerTab, seconds)
+    const [partsOf, parts] = name === otherTabsEntryName
+      ? ['other tabs', listedParts(shorterTabsName, secondsPerTab, seconds)]
       : site
-        ? listedParts(site.restName, secondsPerSitePart.get(name), seconds)
-        : terminalWindowsPerEntry.has(name) ? terminalWindowParts(terminalWindowsPerEntry.get(name), seconds) : []
-    return parts.length > 0 ? { name, seconds, parts } : { name, seconds }
+        ? ['site', listedParts(site.restName, secondsPerSitePart.get(name), seconds)]
+        : ['terminal', terminalWindowsPerEntry.has(name) ? terminalWindowParts(terminalWindowsPerEntry.get(name), seconds) : []]
+    return parts.length > 0 ? { name, seconds, partsOf, parts } : { name, seconds }
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's or other tabs' parts of `shortestListedSeconds` or more, then the rest on one
-// line. With none that long the total stands alone.
+// A site's or other tabs' parts of `shortestListedSeconds` or more, each keyed by its name,
+// then the rest on one line. With none that long the total stands alone.
 function listedParts (restName, secondsPerPart, totalSeconds) {
   const listed = [...secondsPerPart]
     .filter(([name, seconds]) => name !== null && seconds >= shortestListedSeconds)
-    .map(([name, seconds]) => ({ name, seconds }))
+    .map(([name, seconds]) => ({ name, key: name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
   const restSeconds = totalSeconds - listed.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= shortestListedSeconds) listed.push({ name: restName, seconds: restSeconds })
+  if (restSeconds >= shortestListedSeconds) listed.push({ name: restName, key: restName, seconds: restSeconds })
   return listed
 }
 

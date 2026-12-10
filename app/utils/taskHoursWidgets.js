@@ -315,11 +315,10 @@ export function drawUsage (usage, result, actions) {
     usage.append(nameCell, cell(entry.duration, 'duration'), picker)
     if (!unfolded) continue
     for (const child of children) {
-      // An entry under Other is assigned by its own name, like a listed entry, and a terminal
-      // window by its key, since its name follows its title.
+      // An entry under Other is assigned by its own name, like a listed entry.
       const choice = entry.chats
-        ? { date: result.date, entry: entry.name, chat: child.name }
-        : entry.parts ? { date: result.date, entry: entry.name, part: child.key ?? child.name } : { date: result.date, entry: child.name }
+        ? { date: result.date, entry: entry.name, chat: child.key }
+        : entry.parts ? { date: result.date, entry: entry.name, part: child.key } : { date: result.date, entry: child.key }
       usage.append(
         cell(child.name, 'name', 'child'),
         cell(child.duration, 'duration', 'child'),

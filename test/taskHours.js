@@ -107,7 +107,7 @@ describe('the task-hours day result', () => {
     module.assign({ date, entry: workspaceEntry, chat: 'Active learning sampl…', task: analysis.id })
 
     const result = module.dayResult()
-    expect(entryNamed(result, workspaceEntry).chats).toEqual([
+    expect(entryNamed(result, workspaceEntry).chats).toMatchObject([
       { name: 'Active learning sampl…', seconds: 1800, duration: '30m', task: analysis.id }
     ])
     expect(focusSecondsPerTask(result)).toEqual({ 'Active learning analysis': 1800, Tooling: 1800 })
@@ -119,7 +119,7 @@ describe('the task-hours day result', () => {
       retitle('08:10:00', 1, 'code.desktop', `${workspaceTitle} - Active learning sampler for drones`),
       event('08:20:00', 'lock')
     ])
-    expect(entryNamed(taskHours().dayResult(), workspaceEntry).chats).toEqual([
+    expect(entryNamed(taskHours().dayResult(), workspaceEntry).chats).toMatchObject([
       { name: 'Active learning sampler f…', seconds: 1200, duration: '20m', task: null }
     ])
   })
@@ -139,13 +139,13 @@ describe('the task-hours day result', () => {
     await logWithChat(cutOffTitle)
     module.assign({ date, entry: workspaceEntry, chat: cutOffTitle, task: analysis.id })
     await logWithChat(fullTitle)
-    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toMatchObject([
       { name: fullTitle, seconds: 1200, duration: '20m', task: analysis.id }
     ])
 
     module.assign({ date, entry: workspaceEntry, chat: fullTitle, task: tooling.id })
     await logWithChat(cutOffTitle)
-    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toEqual([
+    expect(entryNamed(module.dayResult(), workspaceEntry).chats).toMatchObject([
       { name: cutOffTitle, seconds: 1200, duration: '20m', task: tooling.id }
     ])
   })
