@@ -914,6 +914,25 @@ describe('the focus time on no task', () => {
   })
 })
 
+describe('the day\'s focus time in all', () => {
+  it('sums the focus on tasks, on Not work and on no task, leaving out Stretchly\'s own windows', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:00:00', 2, 'firefox.desktop', 'Docs'),
+      focus('09:30:00', 3, 'steam.desktop', 'Game'),
+      focus('09:45:00', 4, 'stretchly.desktop', 'Time to take a break!'),
+      event('10:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: module.addTask({ description: 'Tooling' }).id })
+    module.assign({ date, entry: 'steam', task: notWork })
+
+    // Terminal's hour, firefox's 30 minutes and steam's 15.
+    expect(module.dayResult()).toMatchObject({ focusSeconds: 6300, focusDuration: '1h 45m' })
+  })
+})
+
 describe('the task-hours calls', () => {
   const jitsiEntry = 'Brave · Jitsi'
   const jitsi = (clock, windowId, room, line = focus) => line(clock, windowId, 'brave-browser.desktop', `${room} | Jitsi Meet - Brave`)

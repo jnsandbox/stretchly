@@ -20,8 +20,8 @@ const actions = taskHoursActions({
     drawLeftOut(result)
     drawBreaks(result)
     drawCalls(result)
-    drawDayTotal(document.getElementById('day-total'), result, { withParts: true })
-    drawTaskTotals(document.getElementById('task-totals'), result, actions, { editable: true })
+    drawDayTotal(document.getElementById('day-total'), result)
+    drawTaskTotals(document.getElementById('task-totals'), result, actions)
     drawUsage(document.getElementById('usage'), result, actions)
   }
 })

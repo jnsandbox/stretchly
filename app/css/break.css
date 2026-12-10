@@ -69,37 +69,8 @@ body.break-health-mode {
   margin-top: 60px;
 }
 
-.breaks > :nth-child(1) >  .break-usage {
-  column-gap: 40px;
-  display: grid;
-  font-size: 20px;
-  grid-template-columns: auto auto;
-  justify-content: center;
-  letter-spacing: 0.29px;
-  line-height: 30px;
-  margin-top: 30px;
-  text-align: left;
-}
-
-.breaks > :nth-child(1) >  .break-usage.warning {
-  display: block;
-  text-align: center;
-}
-
-.breaks > :nth-child(1) >  .break-usage > span:nth-child(2n) {
-  text-align: right;
-}
-
-.breaks > :nth-child(1) >  .break-usage > .break-usage-part {
-  opacity: 0.75;
-}
-
-.breaks > :nth-child(1) >  .break-usage > .break-usage-part:nth-child(2n + 1) {
-  padding-left: 30px;
-}
-
 /* The window takes no input, so nothing can be scrolled to: the content keeps inside its
-   grid row, which centring would otherwise overflow at both ends, and the usage list gives
+   grid row, which centring would otherwise overflow at both ends, and the task table gives
    up its last lines when the rest leaves too little room. */
 .breaks > .break-content {
   align-items: center;
@@ -112,7 +83,7 @@ body.break-health-mode {
   flex-shrink: 0;
 }
 
-.breaks > .break-content > .break-usage {
+.breaks > .break-content > .break-task-hours {
   flex-shrink: 1;
   min-height: 0;
   overflow: hidden;
@@ -129,18 +100,7 @@ body.break-health-mode {
   color: #FFFF00;
 }
 
-.break-start {
-  align-items: center;
-  column-gap: 16px;
-  display: flex;
-  justify-content: center;
-}
-
-.break-start .hint {
-  opacity: 0.75;
-}
-
-.break-task-totals {
+.break-task-table {
   column-gap: 40px;
   display: grid;
   grid-template-columns: auto auto auto;
@@ -149,41 +109,22 @@ body.break-health-mode {
   text-align: left;
 }
 
-.break-task-totals .duration {
+.break-task-table .duration {
   text-align: right;
 }
 
-.break-task-totals .empty {
+.break-task-table .empty {
   grid-column: 1 / -1;
   opacity: 0.75;
   text-align: center;
 }
 
-.break-task-totals .heading {
+.break-task-table .heading {
   opacity: 0.75;
 }
 
-.break-day-total {
-  column-gap: 40px;
-  display: grid;
-  grid-template-columns: auto auto;
-  justify-content: center;
-  margin-top: 10px;
-  text-align: left;
-}
-
-.break-day-total .duration {
-  text-align: right;
-}
-
-.break-day-total .sum {
+.break-task-table .sum {
   font-weight: bold;
-}
-
-.break-day-total .empty {
-  grid-column: 1 / -1;
-  opacity: 0.75;
-  text-align: center;
 }
 
 .breaks > :nth-child(2) {

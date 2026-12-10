@@ -1,4 +1,4 @@
-// What the Tasks and time view and the Long break window both draw of the task-hours day result.
+// What the Tasks and time view and the Long break window draw of the task-hours day result.
 
 // The value the task-hours module stores for time that is not work.
 const notWork = 'not-work'
@@ -68,17 +68,11 @@ export function cell (text, ...classNames) {
 }
 
 // The field holds only what was typed. Today an empty Start is estimated as the log's first
-// input, which the hint says; on an earlier day the first input is only a hint. Without
-// `typing` the window takes no keyboard focus, so Start shows as text.
-export function drawStart (container, result, actions, { typing = true } = {}) {
+// input, which the hint says; on an earlier day the first input is only a hint.
+export function drawStart (container, result, actions) {
   const hint = result.estimated.start !== null
     ? `first input ${result.estimated.start}, estimated until Start is typed`
     : result.firstInput === null ? null : `first input ${result.firstInput}`
-  if (!typing) {
-    container.replaceChildren(cell('Start', 'label'), result.start === null ? cell('typed in Tasks and time', 'hint') : cell(result.start, 'value'))
-    if (hint !== null) container.append(cell(hint, 'hint'))
-    return
-  }
   drawTimeOfDay(container, actions, {
     label: 'Start',
     value: result.start,
@@ -109,8 +103,8 @@ function drawTimeOfDay (container, actions, { label, value, hint, store }) {
     finished = true
     actions.change(() => store(field.value))
   }
-  // A break window is destroyed without unloading its page, so a complete time is stored as
-  // it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
+  // A window closed with the cursor still in the field never blurs it, so a complete time is
+  // stored as it is typed. Redrawing and any error wait for Enter or leaving the field, so typing is not interrupted.
   field.oninput = () => {
     if (completeTime.test(field.value)) store(field.value).then(actions.confirmSaved, () => {})
   }
@@ -180,22 +174,16 @@ function savedTextField (storedText, actions, store) {
   return field
 }
 
-// Only Tasks and time is `editable`: the break window takes no keyboard input.
-export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions, { editable }) {
+// The fourth column holds the Remove buttons.
+export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }, actions) {
   totals.replaceChildren()
-  // Tasks and time has a fourth column, for the Remove buttons.
-  const row = (...cells) => totals.append(...cells, ...(editable ? [cell('')] : []))
+  const row = (...cells) => totals.append(...cells, cell(''))
   if (tasks.length === 0) {
-    totals.append(cell(editable ? 'No tasks on this day yet.' : 'No tasks yet. Tasks are added in Tasks and time.', 'empty'))
+    totals.append(cell('No tasks on this day yet.', 'empty'))
   } else {
-    row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+    appendHeading(row)
   }
   for (const task of tasks) {
-    if (!editable) {
-      const booked = task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`
-      totals.append(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(booked, 'duration'))
-      continue
-    }
     const name = savedTextField(task.description, actions, (typed) => window.taskHours.renameTask({ date, task: task.id, description: typed }))
     name.title = 'Type to rename the task on this day.'
     const removeButton = document.createElement('button')
@@ -203,10 +191,42 @@ export function drawTaskTotals (totals, { date, tasks, earlierDescriptions, notW
     removeButton.onclick = () => actions.change(() => window.taskHours.removeTask({ date, task: task.id }))
     totals.append(name, cell(task.duration, 'duration'), bookedHoursField(task, date, actions), removeButton)
   }
+  appendUnbookedRows(row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds })
+  totals.append(...addTaskField(date, earlierDescriptions, actions))
+}
+
+// `row` appends one row of the table's cells.
+function appendHeading (row) {
+  row(cell('', 'heading'), cell('Focus', 'heading', 'duration'), cell('Booked', 'heading', 'duration'))
+}
+
+function appendUnbookedRows (row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds }) {
   if (notWorkSeconds > 0) row(cell('Not work', 'name'), cell(notWorkDuration, 'duration'), cell('', 'duration'))
   // Unassigned time is spread over the tasks, so it has no booked value of its own.
   if (noTaskSeconds > 0) row(cell('No task', 'name'), cell(noTaskDuration, 'duration'), cell('', 'duration'))
-  if (editable) totals.append(...addTaskField(date, earlierDescriptions, actions))
+}
+
+// The break window's table takes no input, and books today so far: until End is typed,
+// as if the day ended now.
+export function drawBreakTaskTable (table, { tasks, notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds, focusDuration, dayTotal }) {
+  table.replaceChildren()
+  if (tasks.length === 0) {
+    table.append(cell('No tasks today.', 'empty'))
+    return
+  }
+  const row = (...cells) => table.append(...cells)
+  appendHeading(row)
+  for (const task of tasks) {
+    const booked = task.handSetHours === null ? bookedText(task.bookedHours) : `${bookedText(task.bookedHours)}, set`
+    row(cell(task.description, 'name'), cell(task.duration, 'duration'), cell(booked, 'duration'))
+  }
+  appendUnbookedRows(row, { notWorkDuration, notWorkSeconds, noTaskDuration, noTaskSeconds })
+  // A day that books nothing, with no Start known, has no booked total to show.
+  row(
+    cell('Total', 'name', 'sum'),
+    cell(focusDuration, 'duration', 'sum'),
+    cell(dayTotal.incomplete ? '' : bookedText(dayTotal.bookedHours), 'duration', 'sum')
+  )
 }
 
 // The field with the browser's own suggestion list of earlier days' descriptions: picking one
@@ -233,23 +253,21 @@ function addTaskField (date, earlierDescriptions, actions) {
   return [field, suggestions]
 }
 
-// The booked day total, with the parts it is made of where `withParts` is set.
-export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, isToday }, { withParts }) {
+// The booked day total, with the parts it is made of.
+export function drawDayTotal (container, { dayTotal, breaks, tasks, estimated, isToday }) {
   container.replaceChildren()
   if (dayTotal.incomplete) {
     const missing = isToday ? 'until Start is typed or the log has a first input today, with End after Start' : 'until Start and End are typed, with End after Start'
     container.append(cell(`Books nothing ${missing}. Start and End are typed in Tasks and time.`, 'empty', 'incomplete'))
     return
   }
-  if (withParts) {
-    container.append(
-      cell('Start to End', 'name'), cell(dayTotal.spanDuration, 'duration'),
-      breaks === null ? cell('Left out', 'name') : cell('Breaks', 'name'),
-      cell(`− ${breaks === null ? dayTotal.leftOutDuration : dayTotal.breakDuration}`, 'duration'),
-      cell('Not work in working time', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
-      cell('Working time', 'name', 'sum'), cell(dayTotal.workDuration, 'duration', 'sum')
-    )
-  }
+  container.append(
+    cell('Start to End', 'name'), cell(dayTotal.spanDuration, 'duration'),
+    breaks === null ? cell('Left out', 'name') : cell('Breaks', 'name'),
+    cell(`− ${breaks === null ? dayTotal.leftOutDuration : dayTotal.breakDuration}`, 'duration'),
+    cell('Not work in working time', 'name'), cell(`− ${dayTotal.notWorkDuration}`, 'duration'),
+    cell('Working time', 'name', 'sum'), cell(dayTotal.workDuration, 'duration', 'sum')
+  )
   container.append(cell('Booked, to the nearest quarter hour', 'name', 'sum'), cell(bookedText(dayTotal.bookedHours), 'duration', 'sum'))
   if (dayTotal.estimated) {
     const estimates = [
