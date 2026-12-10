@@ -690,12 +690,15 @@ function setOrClear (choices, name, task) {
   }
 }
 
+const suggestedDescriptionsLimit = 15
+
 // What the Add task field suggests, so recurring work keeps one wording; a description counts
-// as used on the latest day before `date` that has it.
+// as used on the latest day before `date` that has it. The limit keeps one typed letter from
+// filling the screen.
 function earlierDescriptions (stored, date) {
   const earlierDates = Object.keys(stored.days).filter(day => day < date).sort().reverse()
   const descriptions = earlierDates.flatMap(day => (stored.days[day].tasks || []).map(task => task.description))
-  return [...new Set(descriptions)]
+  return [...new Set(descriptions)].slice(0, suggestedDescriptionsLimit)
 }
 
 function storedDayOf (stored, date) {
