@@ -208,6 +208,38 @@ describe('the task-hours day result', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 1280, Design: 180 })
   })
 
+  it('lists the entries under Other, each booked to its own task and otherwise to Other\'s task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('08:30:00', 2, 'org.gnome.gedit.desktop', 'notes.txt'),
+      focus('08:35:00', 3, 'brave-browser.desktop', 'jelmer - Ambee Mattermost - Brave'),
+      focus('08:39:00', 4, 'brave-browser.desktop', 'Some article - Brave'),
+      event('08:41:00', 'lock')
+    ])
+    const module = taskHours()
+    const design = module.createTask('Design')
+    const meetings = module.createTask('Meetings')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'gedit', task: design.id })
+    module.assign({ date, entry: 'Other', task: meetings.id })
+    // A part choice made while the site was listed plays no role under Other.
+    module.assign({ date, entry: 'Brave · Mattermost', part: 'jelmer', task: design.id })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Other')).toEqual({
+      name: 'Other',
+      seconds: 660,
+      duration: '11m',
+      task: meetings.id,
+      children: [
+        { name: 'gedit', seconds: 300, duration: '5m', task: design.id },
+        { name: 'Brave · Mattermost', seconds: 240, duration: '4m', task: null },
+        { name: 'Brave · other tabs', seconds: 120, duration: '2m', task: null }
+      ]
+    })
+    expect(focusSecondsPerTask(result)).toEqual({ Design: 300, Meetings: 360 })
+  })
+
   it('takes a task marked done out of the open tasks and keeps its assignments', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),
@@ -388,6 +420,28 @@ function bookedHoursPerTask (result) {
 }
 
 describe('the task-hours day total and booked hours', () => {
+  it('spreads the time of an entry under Other over the day\'s tasks when neither it nor Other has a task', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('08:30:00', 2, 'org.gnome.gedit.desktop', 'notes.txt'),
+      focus('08:35:00', 3, 'code.desktop', `${workspaceTitle} - spec.md`),
+      event('09:00:00', 'lock')
+    ])
+    const module = taskHours()
+    const design = module.createTask('Design')
+    const tooling = module.createTask('Tooling')
+    const { date } = module.dayResult()
+    module.assign({ date, entry: 'Terminal', task: design.id })
+    module.assign({ date, entry: workspaceEntry, task: tooling.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '09:00' })
+
+    const result = module.dayResult()
+    expect(entryNamed(result, 'Other')).toMatchObject({ task: null, children: [{ name: 'gedit', task: null }] })
+    expect(focusSecondsPerTask(result)).toEqual({ Design: 1800, Tooling: 1500 })
+    expect(bookedHoursPerTask(result)).toEqual({ Design: 0.5, Tooling: 0.5 })
+  })
+
   it('books nothing and marks the day incomplete until both Start and End are set', async () => {
     await writeFocusLog([
       focus('08:00:00', 1, 'code.desktop', `${workspaceTitle} - spec.md`),

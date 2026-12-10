@@ -46,6 +46,7 @@ const listedEntryCount = 15
 export const otherEntryName = 'Other'
 // Also the time a Brave page outside the known sites needs to be an entry of its own.
 const listedEntrySeconds = 10 * 60
+const otherTabsEntryName = 'Brave · other tabs'
 
 const newlineByte = 0x0a
 export const extensionQuestion = 'Is the focus-log extension running?'
@@ -355,6 +356,20 @@ export function entryName (focusedWindow, desktopNames) {
   return appName(appId, desktopNames)
 }
 
+// The usage entry each window's time adds up on, in the order given: the entry it names,
+// or `Brave · other tabs` for a Brave page outside the known sites too short to be one.
+export function usageEntryNames (windows) {
+  const desktopNames = new Map()
+  const names = windows.map(focusedWindow => entryName(focusedWindow, desktopNames))
+  const isOtherBravePage = (focusedWindow) => focusedWindow.appId === braveAppId && braveSitePage(focusedWindow) === null
+  const secondsPerBravePage = new Map()
+  windows.forEach((focusedWindow, index) => {
+    if (isOtherBravePage(focusedWindow)) addSeconds(secondsPerBravePage, names[index], focusedWindow.seconds)
+  })
+  return names.map((name, index) =>
+    isOtherBravePage(windows[index]) && secondsPerBravePage.get(name) < listedEntrySeconds ? otherTabsEntryName : name)
+}
+
 function addSeconds (secondsPerEntry, name, seconds) {
   secondsPerEntry.set(name, (secondsPerEntry.get(name) || 0) + seconds)
 }
@@ -379,7 +394,7 @@ function rankedUsage (windows, shortestSitePartSeconds) {
     addSeconds(isBravePage ? secondsPerBravePage : secondsPerEntry, name, focusedWindow.seconds)
   }
   for (const [name, seconds] of secondsPerBravePage) {
-    addSeconds(secondsPerEntry, seconds >= listedEntrySeconds ? name : 'Brave · other tabs', seconds)
+    addSeconds(secondsPerEntry, seconds >= listedEntrySeconds ? name : otherTabsEntryName, seconds)
   }
   return [...secondsPerEntry].map(([name, seconds]) => {
     const site = braveSites.find(candidate => braveSiteEntryName(candidate) === name)
@@ -409,11 +424,15 @@ function withDuration ({ name, seconds, parts }) {
 
 // Returns the entries Tasks and time and the break window list, in seconds: the top 15 of 10 minutes or more,
 // then the rest as Other once it reaches a minute, since durations round down to whole minutes.
+// Other carries the entries it sums as its children, without their parts.
 export function listedEntries (windows, { shortestSitePartSeconds = sitePartSeconds } = {}) {
   const ranked = rankedUsage(windows, shortestSitePartSeconds)
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
-  const restSeconds = ranked.filter(entry => !listed.includes(entry)).reduce((total, entry) => total + entry.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: otherEntryName, seconds: restSeconds })
+  const rest = ranked.filter(entry => !listed.includes(entry))
+  const restSeconds = rest.reduce((total, entry) => total + entry.seconds, 0)
+  if (restSeconds >= 60) {
+    listed.push({ name: otherEntryName, seconds: restSeconds, children: rest.map(({ name, seconds }) => ({ name, seconds })) })
+  }
   return listed
 }
 
