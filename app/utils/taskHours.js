@@ -371,8 +371,8 @@ export default class TaskHours {
 
     const listed = listedEntries(stretches)
     const otherTabs = listed.find(entry => entry.name === otherTabsEntryName)
-    // A Brave page too short to be an entry counts toward other tabs.
-    const listedEntryNames = entryNames.map(name => otherTabs && otherTabs.gatheredEntryNames.has(name) ? otherTabsEntryName : name)
+    // The listed entry each stretch books to: a Brave page too short to be an entry books to other tabs.
+    const bookedEntryNames = entryNames.map(name => otherTabs && otherTabs.gatheredEntryNames.has(name) ? otherTabsEntryName : name)
     const entries = listed.map(({ name, seconds, parts }) => {
       const entry = { name, seconds, duration: durationText(seconds) }
       if (name === otherEntryName) return entry
@@ -383,6 +383,9 @@ export default class TaskHours {
         .sort((first, second) => second.seconds - first.seconds)
       if (chats.length > 0) entry.chats = chats.map(chat => childWithTask(chat, entryAssignment.chats, chatIdentity(chat.name)))
       if (parts) entry.parts = parts.map(part => childWithTask(part, entryAssignment.parts, part.name))
+      // What a chat, part or page without a task of its own follows.
+      if (entry.chats) entry.childrenFollow = 'workspace'
+      else if (entry.parts) entry.childrenFollow = name === otherTabsEntryName ? 'other tabs' : 'site'
       return entry
     })
 
@@ -426,7 +429,7 @@ export default class TaskHours {
       addSeconds(workingSecondsPerTask, task, intervalsSeconds(clipped(working, interval)))
     }
     stretches.forEach((stretch, index) => {
-      const task = taskOfStretch(stretch, entryByName.get(listedEntryNames[index]), chatTitles[index])
+      const task = taskOfStretch(stretch, entryByName.get(bookedEntryNames[index]), chatTitles[index])
       const { from, until } = stretchInterval(stretch)
       for (const outsideCalls of workingIntervals(from, until, callIntervals)) addTime(task, outsideCalls)
     })

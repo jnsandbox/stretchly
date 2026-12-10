@@ -228,6 +228,7 @@ describe('the task-hours day result', () => {
     expect(entryNamed(result, 'Brave · other tabs')).toMatchObject({
       seconds: 610,
       task: tooling.id,
+      childrenFollow: 'other tabs',
       parts: [
         { name: 'Attention is all you need', seconds: 300, task: research.id },
         { name: 'Vitest docs', seconds: 240, task: null },
