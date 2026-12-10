@@ -1169,6 +1169,57 @@ describe('the task-hours calls', () => {
     expect(focusSecondsPerTask(result)).toEqual({ Meetings: 3300, Tooling: 3000 })
   })
 
+  it('books a call its length rounded to a quarter and divides the rest of the day by focus outside calls', async () => {
+    await writeFocusLog([
+      vsCode('08:00:00'),
+      jitsi('09:00:00', 1, 'Standup'),
+      vsCode('09:10:00'),
+      jitsi('09:25:00', 1, 'Standup', retitle),
+      focus('09:30:00', 3, 'firefox.desktop', 'Docs'),
+      // Focus on no task, which takes no share of the day.
+      focus('09:45:00', 4, 'org.gnome.Terminal.desktop', 'bash'),
+      event('11:00:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date, meetings } = assignMeetingsAndTooling(module)
+    module.assign({ date, entry: 'firefox', task: meetings.id })
+    module.setStart({ date, start: '08:00' })
+    module.setEnd({ date, end: '11:00' })
+
+    const result = module.dayResult()
+    expect(result.calls).toMatchObject([{ name: 'Standup', seconds: 1500 }])
+    // The 25-minute call books 0.5 h; the other 2.5 h go 65 to 15 minutes of focus.
+    expect(bookedHoursPerTask(result)).toEqual({ Meetings: 1, Tooling: 2 })
+    expect(result.dayTotal).toMatchObject({ bookedHours: 3, handSetExceeds: false })
+  })
+
+  it('adds up a task\'s calls before rounding, lets hand-set hours replace them, and warns when calls and hand-set hours exceed the day', async () => {
+    await writeFocusLog([
+      jitsi('09:00:00', 1, 'Standup'),
+      vsCode('09:05:00'),
+      jitsi('09:10:00', 1, 'Standup', retitle),
+      jitsi('09:30:00', 3, 'Retro', retitle),
+      jitsi('09:40:00', 3, 'Retro', retitle),
+      event('10:00:00', 'lock')
+    ])
+    const module = taskHoursWithFocusOnly([])
+    const { date, meetings } = assignMeetingsAndTooling(module)
+    module.setStart({ date, start: '09:00' })
+    module.setEnd({ date, end: '10:00' })
+    // Two 10-minute calls book 20 minutes as one quarter, not a quarter each.
+    expect(bookedHoursPerTask(module.dayResult())).toEqual({ Meetings: 0.25, Tooling: 0.75 })
+
+    module.setBookedHours({ date, task: meetings.id, hours: '0.5' })
+    expect(bookedHoursPerTask(module.dayResult())).toEqual({ Meetings: 0.5, Tooling: 0.5 })
+
+    module.setBookedHours({ date, task: meetings.id, hours: '' })
+    const tooling = module.dayResult().tasks.find(task => task.description === 'Tooling')
+    module.setBookedHours({ date, task: tooling.id, hours: '1' })
+    const exceeding = module.dayResult()
+    expect(bookedHoursPerTask(exceeding)).toEqual({ Meetings: 0.25, Tooling: 1 })
+    expect(exceeding.dayTotal).toMatchObject({ bookedHours: 1, handSetExceeds: true })
+  })
+
   it('reads an earlier day\'s calls from that day\'s lines only, ending a call still open at its midnight', async () => {
     const earlierDate = '2026-10-18'
     await writeFocusLog([
