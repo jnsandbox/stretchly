@@ -1,24 +1,24 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { JSDOM } from 'jsdom'
 
-let drawBreakDayLine
+let drawBreakDayLines
 
 describe('break window day line', () => {
   beforeAll(async () => {
     const { window } = new JSDOM('')
     vi.stubGlobal('window', window)
     vi.stubGlobal('document', window.document)
-    drawBreakDayLine = (await import('../app/utils/taskHoursWidgets.js')).drawBreakDayLine
+    drawBreakDayLines = (await import('../app/utils/taskHoursWidgets.js')).drawBreakDayLines
   })
 
   afterAll(() => {
     vi.unstubAllGlobals()
   })
 
-  function drawnLines (dayLine) {
+  function drawnLines (dayLines) {
     const container = document.createElement('div')
     container.textContent = 'left from an earlier draw'
-    drawBreakDayLine(container, dayLine)
+    drawBreakDayLines(container, dayLines)
     return [...container.children].map(line => ({ text: line.textContent, counts: line.classList.contains('break-counts') }))
   }
 

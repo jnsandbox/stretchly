@@ -1,7 +1,7 @@
 import HtmlTranslate from './utils/htmlTranslate.js'
 import applyBreakHealthEffect from './utils/breakHealthEffect.js'
 import createRunOnce from './utils/runOnce.js'
-import { cell, drawBreakDayLine, drawBreakTaskTable, taskHoursActions } from './utils/taskHoursWidgets.js'
+import { cell, drawBreakDayLines, drawBreakTaskTable, taskHoursActions } from './utils/taskHoursWidgets.js'
 import './platform.js'
 
 // When the focus log is missing or stale, its warning takes the task table's place. When
@@ -22,7 +22,7 @@ async function showTaskTable (warning) {
 
 window.onload = async (event) => {
   const [idea, started, duration, strictMode, postpone,
-    postponePercent, backgroundColor, danger, breakHealthMode, warning, dayLine] = await window.breaks.sendBreakData()
+    postponePercent, backgroundColor, danger, breakHealthMode, warning, dayLines] = await window.breaks.sendBreakData()
 
   document.ondragover = event =>
     event.preventDefault()
@@ -53,7 +53,7 @@ window.onload = async (event) => {
   if (idea[1]) {
     breakText.innerHTML = window.breaks.sanitizeIdea(idea[1])
   } else {
-    drawBreakDayLine(breakText, dayLine)
+    drawBreakDayLines(breakText, dayLines)
   }
 
   await showTaskTable(warning)

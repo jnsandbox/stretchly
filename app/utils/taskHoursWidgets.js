@@ -214,7 +214,7 @@ function appendUnbookedRows (row, { notWorkDuration, notWorkSeconds, noTaskDurat
 
 // The day line as centred lines, one per part, the break counts in smaller type. Without a
 // Start known only the counts are drawn.
-export function drawBreakDayLine (container, { since, soFar, breakCounts }) {
+export function drawBreakDayLines (container, { since, soFar, breakCounts }) {
   const line = (text, ...classNames) => {
     const element = document.createElement('p')
     element.textContent = text
