@@ -12,10 +12,10 @@ const unattributed = '(unattributed)'
 const braveAppId = 'brave-browser.desktop'
 // Stretchly's own windows, by the app ID of an installed package or of the Flatpak. Time in
 // a break or in the Tasks and time view is not time on any task.
-export const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
-// Tasks and time lists a site's parts and the pages under other tabs from a minute, so each
-// can take a task.
-const shortestPartSeconds = 60
+const stretchlyAppIds = new Set(['stretchly.desktop', 'net.hovancik.Stretchly.desktop'])
+// Durations show in whole minutes, so Tasks and time lists a chat, site part, page, entry
+// under Other or rest line from a minute, each to take a task.
+export const shortestListedSeconds = 60
 // Sites whose pages each carry their own title, so only the site as a whole adds up.
 // Each splits into parts read from the title, such as a Mattermost chat.
 const braveSites = [
@@ -359,13 +359,12 @@ export function entryName (focusedWindow, desktopNames) {
 export function usageEntryNames (windows) {
   const desktopNames = new Map()
   const names = windows.map(focusedWindow => stretchlyAppIds.has(focusedWindow.appId) ? null : entryName(focusedWindow, desktopNames))
-  const isOtherBravePage = (focusedWindow) => focusedWindow.appId === braveAppId && braveSitePage(focusedWindow) === null
   const secondsPerBravePage = new Map()
   windows.forEach((focusedWindow, index) => {
-    if (isOtherBravePage(focusedWindow)) addSeconds(secondsPerBravePage, names[index], focusedWindow.seconds)
+    if (tabPart(focusedWindow) !== null) addSeconds(secondsPerBravePage, names[index], focusedWindow.seconds)
   })
   return names.map((name, index) =>
-    isOtherBravePage(windows[index]) && secondsPerBravePage.get(name) < listedEntrySeconds ? otherTabsEntryName : name)
+    tabPart(windows[index]) !== null && secondsPerBravePage.get(name) < listedEntrySeconds ? otherTabsEntryName : name)
 }
 
 function addSeconds (secondsPerEntry, name, seconds) {
@@ -400,16 +399,16 @@ function rankedUsage (windows) {
   }).sort((first, second) => second.seconds - first.seconds)
 }
 
-// A site's or other tabs' parts of `shortestPartSeconds` or more, then the rest on one
+// A site's or other tabs' parts of `shortestListedSeconds` or more, then the rest on one
 // line. With none that long the total stands alone.
 function listedParts (restName, secondsPerPart, totalSeconds) {
   const listed = [...secondsPerPart]
-    .filter(([name, seconds]) => name !== null && seconds >= shortestPartSeconds)
+    .filter(([name, seconds]) => name !== null && seconds >= shortestListedSeconds)
     .map(([name, seconds]) => ({ name, seconds }))
     .sort((first, second) => second.seconds - first.seconds)
   if (listed.length === 0) return []
   const restSeconds = totalSeconds - listed.reduce((total, part) => total + part.seconds, 0)
-  if (restSeconds >= 60) listed.push({ name: restName, seconds: restSeconds })
+  if (restSeconds >= shortestListedSeconds) listed.push({ name: restName, seconds: restSeconds })
   return listed
 }
 
@@ -421,7 +420,7 @@ export function listedEntries (windows) {
   const listed = ranked.filter(entry => entry.seconds >= listedEntrySeconds).slice(0, listedEntryCount)
   const rest = ranked.filter(entry => !listed.includes(entry))
   const restSeconds = rest.reduce((total, entry) => total + entry.seconds, 0)
-  if (restSeconds >= 60) {
+  if (restSeconds >= shortestListedSeconds) {
     listed.push({ name: otherEntryName, seconds: restSeconds, children: rest.map(({ name, seconds }) => ({ name, seconds })) })
   }
   return listed

@@ -912,6 +912,33 @@ describe('the focus time on no task', () => {
     // Firefox's 30 minutes and Files' 5.
     expect(result).toMatchObject({ noTaskSeconds: 2100, noTaskDuration: '35m' })
   })
+
+  it('counts an entry assigned to a task missing from the day\'s tasks as on no task, spread over the day\'s tasks', async () => {
+    await writeFocusLog([
+      focus('08:00:00', 1, 'org.gnome.Terminal.desktop', 'bash'),
+      focus('09:00:00', 2, 'firefox.desktop', 'Docs'),
+      event('10:00:00', 'lock')
+    ])
+    await writeFile(taskHoursPath, JSON.stringify({
+      lastTaskId: 9,
+      days: {
+        '2026-10-20': {
+          start: '08:00',
+          end: '10:00',
+          tasks: [{ id: 1, description: 'Report' }],
+          assignments: {
+            firefox: { task: 1, chats: {}, parts: {} },
+            // An old assignment to a task this day does not hold.
+            Terminal: { task: 9, chats: {}, parts: {} }
+          }
+        }
+      }
+    }))
+
+    const result = taskHours().dayResult()
+    expect(result).toMatchObject({ noTaskSeconds: 3600, noTaskDuration: '1h 0m' })
+    expect(result.tasks).toMatchObject([{ id: 1, seconds: 3600, bookedHours: 2 }])
+  })
 })
 
 describe('the day\'s focus time in all', () => {
