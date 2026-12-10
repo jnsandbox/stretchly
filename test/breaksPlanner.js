@@ -51,6 +51,15 @@ describe('breaksPlanner', () => {
     expect(breaksPlanner.postponesOfCurrentBreak).toBe(0)
   })
 
+  it('refuses to postpone a scheduled Long break that used its postpone limit', () => {
+    breaksPlanner.nextBreak()
+    breaksPlanner.nextBreak()
+    expect(breaksPlanner.plannedBreakType).toBe('long')
+    expect(breaksPlanner.canPostponeCurrentBreak).toBe(true)
+    breaksPlanner.postponeCurrentBreak()
+    expect(breaksPlanner.canPostponeCurrentBreak).toBe(false)
+  })
+
   it('plans a Mini break first', () => {
     expect(breaksPlanner.plannedBreakType).toBe('mini')
   })
@@ -526,6 +535,15 @@ describe('breaksPlanner', () => {
       breaksPlanner.postponeCurrentBreak()
       vi.advanceTimersByTime(5 * oneMinute)
       expect(breakEvents).toEqual([['long', 7], ['mini warning', 11], ['mini', 12]])
+    })
+
+    it('brings the Mini break that was due at the end of a Mini break started early when its postpone ends later', () => {
+      vi.advanceTimersByTime(8.5 * oneMinute)
+      breaksPlanner.skipToMicrobreak(0)
+      vi.advanceTimersByTime(0)
+      breaksPlanner.postponeCurrentBreak()
+      vi.advanceTimersByTime(2 * oneMinute)
+      expect(breakEvents).toEqual([['mini', 8.5], ['mini warning', 9.5], ['mini', 10.5]])
     })
 
     it('brings the Long break that was due at its time when skipped ahead to a Mini break', () => {
